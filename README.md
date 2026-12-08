@@ -7,6 +7,7 @@ Ein kleines Python-Script, das regelmäßig die Händlerpreise in Kamadan (Guild
 
 In Discord gibt es **genau eine Nachricht**, die bei jeder Prüfung bearbeitet wird. Es stapeln sich also keine Nachrichten. Sie enthält:
 
+- **Guild Wars heute:** die aktuellen Dailies mit Wiki-Links: Zaishen Mission (mit geschätzter Spielzeit), Bounty, Vanquish und Combat, Wanted by the Shining Blade, Vanguard Quest, Nicholas Sandford, Nicholas the Traveler und der Weekly Bonus. Dazu ein Countdown bis zum nächsten Reset. Die Dailies wechseln um 16:00 UTC, das ist 17 Uhr deutscher Winterzeit.
 - eine Übersicht aller Routen: lohnt sich ja oder nein, Gewinn pro Stack, Marge, Einkaufspreis, bis zu dem es sich lohnt
 - für jede Route, die sich gerade lohnt, die Details: Einkauf, Ertrag, Erlös und Gewinn pro Stack (250 Stück) und eine Hochrechnung auf mehrere Stacks
 
@@ -93,6 +94,8 @@ Leinen → Fasern: 7p 502g/Stack (7,7 %) | Stahl → Eisen: 3p 153g/Stack (12,6 
 docker build -t gw-trade .
 docker run -d --name gw-trade --restart unless-stopped \
   -v "$(pwd)/script.py:/app/script.py:ro" \
+  -v "$(pwd)/daily.py:/app/daily.py:ro" \
+  -v "$(pwd)/data:/app/data" \
   -e DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/..." \
   gw-trade
 ```
@@ -152,6 +155,10 @@ In `script.py` stehen oben die Einstellungen:
 - `STACK`: Stück pro Stack (250)
 - `HOCHRECHNUNG_STACKS`: für wie viele Stacks der Gewinn hochgerechnet wird (Standard: 1, 5, 10)
 - `API_URL`: die Adresse, von der die Preise kommen
+
+In `daily.py` steht `MISSION_DAUER`, die Spielzeit pro Zaishen-Mission in Minuten. Das sind grobe Schätzwerte für den Normalmodus mit Helden. Trag gern eigene Zeiten ein.
+
+Die Rotationen der Dailies stammen aus [GWToolbox++](https://github.com/gwdevhub/GWToolboxpp). Das Script rechnet sie selbst aus und braucht dafür keine Internetabfrage.
 
 Nach einer Änderung führst du `docker compose restart` aus.
 

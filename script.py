@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 
 import requests
 
+import daily
+
 # --- KONFIGURATION ---
 DISCORD_WEBHOOK_URL = os.environ.get(
     "DISCORD_WEBHOOK_URL", "DEINE_DISCORD_WEBHOOK_URL_HIER"
@@ -241,6 +243,16 @@ def baue_uebersicht(ergebnisse, stand):
   }
 
 
+def embed_laenge(embeds):
+  """Zeichen, die Discord für das 6000er-Limit zählt."""
+  n = 0
+  for e in embeds:
+    n += len(e.get("title", "")) + len(e.get("description", ""))
+    n += len(e.get("footer", {}).get("text", ""))
+    n += sum(len(f["name"]) + len(f["value"]) for f in e.get("fields", []))
+  return n
+
+
 def webhook_basis():
   return DISCORD_WEBHOOK_URL.split("?")[0].rstrip("/")
 
@@ -267,7 +279,12 @@ def aktualisiere_discord(embeds, nachricht_id):
 
   Gibt die ID der Nachricht zurück.
   """
-  daten = {"content": "", "embeds": embeds[:10]}  # Discord: max. 10 Embeds
+  # Discord: max. 10 Embeds und 6000 Zeichen Embed-Text pro Nachricht.
+  # Notfalls fallen hinten Detail-Embeds weg (die Übersicht bleibt).
+  embeds = embeds[:10]
+  while len(embeds) > 2 and embed_laenge(embeds) > 5800:
+    embeds = embeds[:-1]
+  daten = {"content": "", "embeds": embeds}
   if nachricht_id:
     antwort = requests.patch(
         f"{webhook_basis()}/messages/{nachricht_id}", json=daten, timeout=10
@@ -339,8 +356,8 @@ def starten():
           for route, r in ergebnisse
       ))
 
-      # Eine Live-Nachricht: Übersicht + Details zu jeder lohnenden Route
-      embeds = [baue_uebersicht(ergebnisse, stand)]
+      # Eine Live-Nachricht: Dailies, Übersicht, Details zu lohnenden Routen
+      embeds = [daily.baue_embed(), baue_uebersicht(ergebnisse, stand)]
       embeds += [baue_embed(route, r, stand) for route, r in ergebnisse
                  if r["lohnt"]]
       nachricht_id = aktualisiere_discord(embeds, nachricht_id)
