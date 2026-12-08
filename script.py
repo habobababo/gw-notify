@@ -4,7 +4,11 @@ from datetime import datetime, timezone
 
 import requests
 
-import daily
+try:
+  import daily  # Dailies (daily.py im selben Ordner)
+except ImportError as e:
+  daily = None
+  print(f"Warnung: daily.py nicht gefunden, Dailies werden ausgelassen ({e})")
 
 # --- KONFIGURATION ---
 DISCORD_WEBHOOK_URL = os.environ.get(
@@ -357,7 +361,8 @@ def starten():
       ))
 
       # Eine Live-Nachricht: Dailies, Übersicht, Details zu lohnenden Routen
-      embeds = [daily.baue_embed(), baue_uebersicht(ergebnisse, stand)]
+      embeds = [daily.baue_embed()] if daily else []
+      embeds.append(baue_uebersicht(ergebnisse, stand))
       embeds += [baue_embed(route, r, stand) for route, r in ergebnisse
                  if r["lohnt"]]
       nachricht_id = aktualisiere_discord(embeds, nachricht_id)

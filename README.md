@@ -15,7 +15,7 @@ Beträge ab 1000 Gold stehen in Platin (1p = 1000g).
 
 Weil die Nachricht nur bearbeitet wird, schickt Discord dabei **keine Benachrichtigung**. Am besten pinnst du die Nachricht im Kanal an.
 
-Das Script läuft in einem Docker-Container. Die Datei `script.py` wird nur eingebunden (gemountet) und nicht ins Image kopiert. Wenn du sie änderst, reicht ein Neustart des Containers, ein Neubau ist nicht nötig.
+Das Script läuft in einem Docker-Container. Der Projektordner mit `script.py` und `daily.py` wird nur eingebunden (gemountet) und nicht ins Image kopiert. Wenn du die Dateien änderst, reicht ein Neustart des Containers, ein Neubau ist nicht nötig.
 
 ---
 
@@ -93,8 +93,7 @@ Leinen → Fasern: 7p 502g/Stack (7,7 %) | Stahl → Eisen: 3p 153g/Stack (12,6 
 ```bash
 docker build -t gw-trade .
 docker run -d --name gw-trade --restart unless-stopped \
-  -v "$(pwd)/script.py:/app/script.py:ro" \
-  -v "$(pwd)/daily.py:/app/daily.py:ro" \
+  -v "$(pwd):/app:ro" \
   -v "$(pwd)/data:/app/data" \
   -e DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/..." \
   gw-trade
@@ -183,4 +182,5 @@ Ohne Docker geht auch direkt `python script.py --preise` oder `python script.py 
 - **`Fehler: ...` im Log:** Die Preis-API war nicht erreichbar oder hat etwas Unerwartetes geliefert. Das Script versucht es beim nächsten Intervall automatisch erneut. Bleibt der Fehler, prüf `API_URL`.
 - **Keine Discord-Nachricht:** Prüf, ob die Webhook-URL in `.env` stimmt. Danach `docker compose up -d` ausführen.
 - **Neue Nachricht statt der alten gewünscht:** Lösch die alte Nachricht einfach in Discord. Das Script merkt das und legt beim nächsten Durchlauf eine neue an. Die ID der aktuellen Nachricht steht in `data/discord_message_id`.
+- **`ModuleNotFoundError: No module named 'daily'` oder „daily.py nicht gefunden“:** Der Container läuft noch mit alten Einstellungen. Führ `git pull` und danach `docker compose up -d` aus. `restart` reicht nach Änderungen an der Compose-Datei nicht. Prüf außerdem mit `ls -la daily.py`, ob `daily.py` eine Datei ist und kein leerer Ordner. Einen leeren Ordner hat Docker angelegt, als die Datei noch fehlte: einfach löschen und `git pull` wiederholen.
 - **`docker: command not found` oder Fehler beim Verbinden zum Docker-Daemon:** Docker ist nicht installiert oder Docker Desktop läuft nicht.

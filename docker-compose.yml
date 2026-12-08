@@ -4,8 +4,7 @@ services:
     container_name: gw-trade
     restart: unless-stopped
     volumes:
-      - ./script.py:/app/script.py:ro
-      - ./daily.py:/app/daily.py:ro
+      - .:/app:ro
       - ./data:/app/data
     env_file:
       - .env

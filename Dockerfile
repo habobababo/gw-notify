@@ -6,6 +6,6 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# script.py und daily.py werden NICHT ins Image kopiert, sondern gemountet:
-#   -v "$(pwd)/script.py:/app/script.py:ro" -v "$(pwd)/daily.py:/app/daily.py:ro"
+# Die Scripts werden NICHT ins Image kopiert, der Projektordner wird gemountet:
+#   -v "$(pwd):/app:ro" -v "$(pwd)/data:/app/data"
 CMD ["python", "/app/script.py"]
