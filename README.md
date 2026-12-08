@@ -135,12 +135,34 @@ Diese Variante braucht keinen eigenen Image-Build. Sie nutzt das offizielle Pyth
 
 In `script.py` stehen oben die Einstellungen:
 
-- `FAKTOR_LEINEN` und `FAKTOR_STAHL`: die Umrechnungsfaktoren für den Vergleich
+- `ROUTEN`: die überwachten Umwandlungen. Jede Zeile ist eine Route:
+  ```python
+  ROUTEN = [
+      # (Titel,             ein,             aus,           Faktor)
+      ("Leinen → Fasern", "Bolt of Linen", "Plant Fiber", 2.8571),
+      ("Stahl → Eisen", "Steel Ingot", "Iron Ingot", 2.22),
+  ]
+  ```
+  Der **Faktor** gibt an, wie viele Stück von `ein` man für 10 Stück von `aus` braucht. Für die Namen kannst du jedes Material aus `MATERIALIEN` nehmen, das sind alle 36 Materialien beim Händler in Kamadan. Ein Tippfehler im Namen fällt beim Start auf.
 - `STACK`: Stück pro Stack (250)
 - `HOCHRECHNUNG_STACKS`: für wie viele Stacks der Gewinn hochgerechnet wird (Standard: 1, 5, 10)
 - `API_URL`: die Adresse, von der die Preise kommen
 
 Nach einer Änderung führst du `docker compose restart` aus.
+
+### Preise und Routen vergleichen
+
+Zwei Befehle geben eine Tabelle aus, ohne dass der Alert-Dienst läuft:
+
+```bash
+# Alle Materialien: Kauf- und Verkaufspreis, pro Einheit und pro Stack
+docker compose run --rm gw-trade python /app/script.py --preise
+
+# Alle Routen nach Gewinn pro Stack sortiert, mit Marge und Break-even
+docker compose run --rm gw-trade python /app/script.py --routen
+```
+
+Ohne Docker geht auch direkt `python script.py --preise` oder `python script.py --routen`.
 
 ---
 

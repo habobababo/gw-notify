@@ -10,49 +10,71 @@ DISCORD_WEBHOOK_URL = os.environ.get(
 )
 API_URL = "https://kamadan.gwtoolbox.com/trader_quotes"
 
-# Deine Umrechnungsfaktoren: so viele Einkaufs-Materialien braucht man für
-# 10 Stück des Verkaufs-Materials (Leinen -> Fasern, Stahl -> Eisen)
-FAKTOR_LEINEN = 2.8571
-FAKTOR_STAHL = 2.22
-
 STACK = 250  # Stück pro Stack
 HOCHRECHNUNG_STACKS = [1, 5, 10]  # Gewinn für so viele Stacks hochrechnen
 
 PRUEF_INTERVALL = int(os.environ.get("PRUEF_INTERVALL", "60"))  # Sekunden
 # ---------------------
 
-# Schlüssel in der Trader-API: "0b" (Typ Material) + Model-ID als Hex
-ITEM_IDS = {
-    "Bolt of Linen": "0b039e",  # 926, Preis pro Stück
-    "Plant Fiber": "0b03a6",  # 934, Preis pro 10 Stück
-    "Iron Ingot": "0b03b4",  # 948, Preis pro 10 Stück
-    "Steel Ingot": "0b03b5",  # 949, Preis pro Stück
+# Alle Materialien beim Händler in Kamadan: Name -> (Model-ID, Preiseinheit).
+# Gewöhnliche Materialien kosten pro 10 Stück, seltene pro Stück.
+MATERIALIEN = {
+    # gewöhnlich (Preis pro 10 Stück)
+    "Bone": (921, 10),
+    "Bolt of Cloth": (925, 10),
+    "Pile of Glittering Dust": (929, 10),
+    "Feather": (933, 10),
+    "Plant Fiber": (934, 10),
+    "Tanned Hide Square": (940, 10),
+    "Wood Plank": (946, 10),
+    "Iron Ingot": (948, 10),
+    "Scale": (953, 10),
+    "Chitin Fragment": (954, 10),
+    "Granite Slab": (955, 10),
+    # selten (Preis pro Stück)
+    "Lump of Charcoal": (922, 1),
+    "Monstrous Claw": (923, 1),
+    "Bolt of Linen": (926, 1),
+    "Bolt of Damask": (927, 1),
+    "Bolt of Silk": (928, 1),
+    "Glob of Ectoplasm": (930, 1),
+    "Monstrous Eye": (931, 1),
+    "Monstrous Fang": (932, 1),
+    "Diamond": (935, 1),
+    "Onyx Gemstone": (936, 1),
+    "Ruby": (937, 1),
+    "Sapphire": (938, 1),
+    "Tempered Glass Vial": (939, 1),
+    "Fur Square": (941, 1),
+    "Leather Square": (942, 1),
+    "Elonian Leather Square": (943, 1),
+    "Vial of Ink": (944, 1),
+    "Obsidian Shard": (945, 1),
+    "Steel Ingot": (949, 1),
+    "Deldrimor Steel Ingot": (950, 1),
+    "Roll of Parchment": (951, 1),
+    "Roll of Vellum": (952, 1),
+    "Spiritwood Plank": (956, 1),
+    "Amber Chunk": (6532, 1),
+    "Jadeite Shard": (6533, 1),
 }
 
-# Seltene Materialien kosten beim Händler pro Stück, gewöhnliche pro 10 Stück
-PREIS_EINHEIT = {
-    "Bolt of Linen": 1,
-    "Steel Ingot": 1,
-    "Plant Fiber": 10,
-    "Iron Ingot": 10,
-}
-
+# Routen, die überwacht werden. Faktor = so viele "ein" braucht man für
+# 10 Stück "aus". Neue Route = neue Zeile; Namen siehe MATERIALIEN oben.
 ROUTEN = [
-    {
-        "key": "leinen",
-        "titel": "Leinen → Fasern",
-        "ein": "Bolt of Linen",
-        "aus": "Plant Fiber",
-        "faktor": FAKTOR_LEINEN,
-    },
-    {
-        "key": "stahl",
-        "titel": "Stahl → Eisen",
-        "ein": "Steel Ingot",
-        "aus": "Iron Ingot",
-        "faktor": FAKTOR_STAHL,
-    },
+    # (Titel,             ein,             aus,           Faktor)
+    ("Leinen → Fasern", "Bolt of Linen", "Plant Fiber", 2.8571),
+    ("Stahl → Eisen", "Steel Ingot", "Iron Ingot", 2.22),
 ]
+
+
+def api_schluessel(name):
+  """Schlüssel in der Trader-API: "0b" (Typ Material) + Model-ID als Hex."""
+  return f"0b{MATERIALIEN[name][0]:04x}"
+
+
+def einheit(name):
+  return MATERIALIEN[name][1]
 
 
 def gold(betrag):
@@ -82,7 +104,8 @@ def hole_kamadan_preise():
   daten = antwort.json()
 
   preise = {}
-  for name, item_id in ITEM_IDS.items():
+  for name in MATERIALIEN:
+    item_id = api_schluessel(name)
     try:
       preise[name] = {
           "buy": daten["buy"][item_id]["p"],
@@ -99,9 +122,9 @@ def hole_kamadan_preise():
 
 def berechne(route, preise):
   """Rechnet eine Salvage-Route pro Stück und pro Stack durch."""
-  ein, aus, faktor = route["ein"], route["aus"], route["faktor"]
-  ek = preise[ein]["buy"] / PREIS_EINHEIT[ein]  # Gold pro Stück Einkauf
-  vk = preise[aus]["sell"] / PREIS_EINHEIT[aus]  # Gold pro Stück Verkauf
+  _, ein, aus, faktor = route
+  ek = preise[ein]["buy"] / einheit(ein)  # Gold pro Stück Einkauf
+  vk = preise[aus]["sell"] / einheit(aus)  # Gold pro Stück Verkauf
   ertrag_pro_stueck = 10 / faktor  # Verkaufs-Material pro Einkaufs-Material
 
   kosten_stack = ek * STACK
@@ -124,9 +147,9 @@ def berechne(route, preise):
 
 
 def baue_embed(route, r, stand):
-  ein, aus = route["ein"], route["aus"]
-  einheit_ein = "Stück" if PREIS_EINHEIT[ein] == 1 else "10 Stück"
-  einheit_aus = "Stück" if PREIS_EINHEIT[aus] == 1 else "10 Stück"
+  titel, ein, aus, faktor = route
+  einheit_ein = "Stück" if einheit(ein) == 1 else "10 Stück"
+  einheit_aus = "Stück" if einheit(aus) == 1 else "10 Stück"
 
   hochrechnung = "\n".join(
       f"{n} Stack{'s' if n > 1 else ''} ({zahl(n * STACK)} {ein}):"
@@ -135,7 +158,7 @@ def baue_embed(route, r, stand):
   )
 
   return {
-      "title": f"💰 {route['titel']} lohnt sich!",
+      "title": f"💰 {titel} lohnt sich!",
       "color": 0x2ECC71,
       "fields": [
           {
@@ -174,7 +197,7 @@ def baue_embed(route, r, stand):
               "value": (
                   f"Lohnt sich bis zu einem EK von **{gold(r['break_even_ek'])}**"
                   f" pro {ein} (aktuell {gold(r['ek_roh'])}).\n"
-                  f"Faktor {zahl(route['faktor'], 4)} {ein} = 10 {aus}"
+                  f"Faktor {zahl(faktor, 4)} {ein} = 10 {aus}"
               ),
               "inline": False,
           },
@@ -190,14 +213,50 @@ def baue_embed(route, r, stand):
 
 
 def sende_discord(embeds):
-  daten = {"content": "**GW Salvage-Gewinn-Alert!**", "embeds": embeds}
-  antwort = requests.post(DISCORD_WEBHOOK_URL, json=daten, timeout=10)
-  antwort.raise_for_status()
+  # Discord erlaubt max. 10 Embeds pro Nachricht
+  for i in range(0, len(embeds), 10):
+    daten = {"content": "**GW Salvage-Gewinn-Alert!**", "embeds": embeds[i:i + 10]}
+    antwort = requests.post(DISCORD_WEBHOOK_URL, json=daten, timeout=10)
+    antwort.raise_for_status()
+
+
+def zeige_preise():
+  """Preisübersicht aller Materialien (Aufruf: script.py --preise)."""
+  preise, stand = hole_kamadan_preise()
+  print(f"Händlerpreise Kamadan, Stand {stand:%d.%m.%Y %H:%M} UTC")
+  print(f"{'Material':<26}{'Einheit':>9}{'Kaufen':>10}{'Verkaufen':>11}"
+        f"{'Stack kaufen':>15}{'Stack verkaufen':>17}")
+  for name in sorted(MATERIALIEN, key=lambda n: (einheit(n) == 1, n)):
+    e = einheit(name)
+    buy, sell = preise[name]["buy"], preise[name]["sell"]
+    print(f"{name:<26}{e:>9}{gold(buy):>10}{gold(sell):>11}"
+          f"{gold(buy / e * STACK):>15}{gold(sell / e * STACK):>17}")
+
+
+def zeige_routen():
+  """Alle Routen nach Gewinn pro Stack sortiert (Aufruf: script.py --routen)."""
+  preise, stand = hole_kamadan_preise()
+  print(f"Händlerpreise Kamadan, Stand {stand:%d.%m.%Y %H:%M} UTC")
+  print(f"{'Route':<24}{'Kosten/Stack':>14}{'Erlös/Stack':>14}"
+        f"{'Gewinn/Stack':>15}{'Marge':>9}{'Break-even EK':>15}")
+  ergebnisse = sorted(
+      ((route, berechne(route, preise)) for route in ROUTEN),
+      key=lambda x: x[1]["gewinn_stack"],
+      reverse=True,
+  )
+  for route, r in ergebnisse:
+    print(f"{route[0]:<24}{gold(r['kosten_stack']):>14}"
+          f"{gold(r['erloes_stack']):>14}{gold(r['gewinn_stack']):>15}"
+          f"{zahl(r['marge'], 1) + ' %':>9}{gold(r['break_even_ek']):>15}")
 
 
 def starten():
   print("Dynamischer Gewinn-Tracker gestartet...")
-  alert_aktiv = {route["key"]: False for route in ROUTEN}
+  for _, ein, aus, _ in ROUTEN:
+    for name in (ein, aus):
+      if name not in MATERIALIEN:
+        raise SystemExit(f"Unbekanntes Material in ROUTEN: {name}")
+  alert_aktiv = {route[0]: False for route in ROUTEN}
 
   while True:
     try:
@@ -205,19 +264,23 @@ def starten():
       embeds = []
       log = []
 
-      for route in ROUTEN:
-        r = berechne(route, preise)
+      ergebnisse = sorted(
+          ((route, berechne(route, preise)) for route in ROUTEN),
+          key=lambda x: x[1]["gewinn_stack"],
+          reverse=True,
+      )
+      for route, r in ergebnisse:
         log.append(
-            f"{route['titel']}: {gold(r['gewinn_stack'])}/Stack"
+            f"{route[0]}: {gold(r['gewinn_stack'])}/Stack"
             f" ({zahl(r['marge'], 1)} %)"
         )
 
         if r["lohnt"]:
-          if not alert_aktiv[route["key"]]:
+          if not alert_aktiv[route[0]]:
             embeds.append(baue_embed(route, r, stand))
-            alert_aktiv[route["key"]] = True
+            alert_aktiv[route[0]] = True
         else:
-          alert_aktiv[route["key"]] = False
+          alert_aktiv[route[0]] = False
 
       print(" | ".join(log))
 
@@ -232,4 +295,11 @@ def starten():
 
 
 if __name__ == "__main__":
-  starten()
+  import sys
+
+  if "--preise" in sys.argv:
+    zeige_preise()
+  elif "--routen" in sys.argv:
+    zeige_routen()
+  else:
+    starten()
