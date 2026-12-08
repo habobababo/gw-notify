@@ -6,7 +6,7 @@ import requests
 DISCORD_WEBHOOK_URL = os.environ.get(
     "DISCORD_WEBHOOK_URL", "DEINE_DISCORD_WEBHOOK_URL_HIER"
 )
-API_URL = "https://gwtoolbox.com"
+API_URL = "https://kamadan.gwtoolbox.com/trader_quotes"
 
 # Deine Umrechnungsfaktoren
 FAKTOR_LEINEN = 2.8571
@@ -21,33 +21,31 @@ def sende_discord_alert(nachricht):
   requests.post(DISCORD_WEBHOOK_URL, json=daten, timeout=10)
 
 
+# Schlüssel in der Trader-API: "0b" (Typ Material) + Model-ID als Hex
+ITEM_IDS = {
+    "Bolt of Linen": "0b039e",  # 926
+    "Plant Fiber": "0b03a6",  # 934, Preis pro 10er-Stack
+    "Iron Ingot": "0b03b4",  # 948, Preis pro 10er-Stack
+    "Steel Ingot": "0b03b5",  # 949
+}
+
+
 def hole_kamadan_preise():
-  headers = {"User-Agent": "Mozilla/5.0"}
+  """Liefert {name: {"buy": EK beim Händler, "sell": VK an den Händler}}."""
+  headers = {"User-Agent": "gw-notify"}
   antwort = requests.get(API_URL, headers=headers, timeout=10)
   antwort.raise_for_status()
   daten = antwort.json()
 
-  preise = {
-      "Steel Ingot": {},
-      "Bolt of Linen": {},
-      "Iron Ingot": {},
-      "Plant Fiber": {},
-  }
-
-  if isinstance(daten, dict) and "buy" in daten:
-    for item in daten.get("buy", []):
-      if item.get("name") in preise:
-        preise[item["name"]]["buy"] = item.get("price")
-    for item in daten.get("sell", []):
-      if item.get("name") in preise:
-        preise[item["name"]]["sell"] = item.get("price")
-  else:
-    eintraege = daten.values() if isinstance(daten, dict) else daten
-    for item in eintraege:
-      name = item.get("name", "")
-      if name in preise:
-        preise[name] = item
-
+  preise = {}
+  for name, item_id in ITEM_IDS.items():
+    try:
+      preise[name] = {
+          "buy": daten["buy"][item_id]["p"],
+          "sell": daten["sell"][item_id]["p"],
+      }
+    except KeyError:
+      raise ValueError(f"Kein Händlerpreis für {name} ({item_id}) gefunden")
   return preise
 
 
