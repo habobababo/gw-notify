@@ -1,13 +1,18 @@
 # GW Trade – Salvage-Gewinn-Alert
 
-Ein kleines Python-Script, das regelmäßig die Händlerpreise in Kamadan (Guild Wars) abfragt und dir eine Nachricht in einen Discord-Kanal schickt, sobald sich Salvagen lohnt:
+Ein kleines Python-Script, das regelmäßig die Händlerpreise in Kamadan (Guild Wars) abfragt und in einem Discord-Kanal anzeigt, ob sich Salvagen lohnt. Standardmäßig sind zwei Routen eingetragen:
 
 - **Leinen → Fasern:** Einkaufspreis *Bolt of Linen* × 2,8571 ist kleiner als der Verkaufspreis von *Plant Fiber* (10er-Stack)
 - **Stahl → Eisen:** Einkaufspreis *Steel Ingot* × 2,22 ist kleiner als der Verkaufspreis von *Iron Ingot* (10er-Stack)
 
-Der Alert zeigt Einkauf, Ertrag, Erlös und Gewinn pro Stack (250 Stück), die Marge, eine Hochrechnung auf mehrere Stacks und den Einkaufspreis, bis zu dem es sich noch lohnt. Beträge ab 1000 Gold stehen in Platin (1p = 1000g).
+In Discord gibt es **genau eine Nachricht**, die bei jeder Prüfung bearbeitet wird. Es stapeln sich also keine Nachrichten. Sie enthält:
 
-Pro Gelegenheit kommt nur ein Alert. Ein neuer kommt erst, wenn die Gelegenheit zwischendurch vorbei war.
+- eine Übersicht aller Routen: lohnt sich ja oder nein, Gewinn pro Stack, Marge, Einkaufspreis, bis zu dem es sich lohnt
+- für jede Route, die sich gerade lohnt, die Details: Einkauf, Ertrag, Erlös und Gewinn pro Stack (250 Stück) und eine Hochrechnung auf mehrere Stacks
+
+Beträge ab 1000 Gold stehen in Platin (1p = 1000g).
+
+Weil die Nachricht nur bearbeitet wird, schickt Discord dabei **keine Benachrichtigung**. Am besten pinnst du die Nachricht im Kanal an.
 
 Das Script läuft in einem Docker-Container. Die Datei `script.py` wird nur eingebunden (gemountet) und nicht ins Image kopiert. Wenn du sie änderst, reicht ein Neustart des Containers, ein Neubau ist nicht nötig.
 
@@ -168,6 +173,7 @@ Ohne Docker geht auch direkt `python script.py --preise` oder `python script.py 
 
 ## Probleme
 
-- **`Fehler beim Abrufen: ...` im Log:** Die Preis-API war nicht erreichbar oder hat etwas Unerwartetes geliefert. Das Script versucht es beim nächsten Intervall automatisch erneut. Bleibt der Fehler, prüf `API_URL`.
-- **Keine Discord-Nachricht:** Prüf, ob die Webhook-URL in `.env` stimmt. Danach `docker compose up -d` ausführen. Eine Nachricht kommt nur, wenn sich das Salvagen tatsächlich lohnt.
+- **`Fehler: ...` im Log:** Die Preis-API war nicht erreichbar oder hat etwas Unerwartetes geliefert. Das Script versucht es beim nächsten Intervall automatisch erneut. Bleibt der Fehler, prüf `API_URL`.
+- **Keine Discord-Nachricht:** Prüf, ob die Webhook-URL in `.env` stimmt. Danach `docker compose up -d` ausführen.
+- **Neue Nachricht statt der alten gewünscht:** Lösch die alte Nachricht einfach in Discord. Das Script merkt das und legt beim nächsten Durchlauf eine neue an. Die ID der aktuellen Nachricht steht in `data/discord_message_id`.
 - **`docker: command not found` oder Fehler beim Verbinden zum Docker-Daemon:** Docker ist nicht installiert oder Docker Desktop läuft nicht.

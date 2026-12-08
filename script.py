@@ -14,6 +14,11 @@ STACK = 250  # Stück pro Stack
 HOCHRECHNUNG_STACKS = [1, 5, 10]  # Gewinn für so viele Stacks hochrechnen
 
 PRUEF_INTERVALL = int(os.environ.get("PRUEF_INTERVALL", "60"))  # Sekunden
+
+# Hier merkt sich das Script, welche Discord-Nachricht es bearbeitet
+NACHRICHT_ID_DATEI = os.environ.get(
+    "NACHRICHT_ID_DATEI", "/app/data/discord_message_id"
+)
 # ---------------------
 
 # Alle Materialien beim Händler in Kamadan: Name -> (Model-ID, Preiseinheit).
@@ -208,16 +213,78 @@ def baue_embed(route, r, stand):
               "Händlerpreise steigen beim Großeinkauf"
           )
       },
-      "timestamp": stand.isoformat(),
   }
 
 
-def sende_discord(embeds):
-  # Discord erlaubt max. 10 Embeds pro Nachricht
-  for i in range(0, len(embeds), 10):
-    daten = {"content": "**GW Salvage-Gewinn-Alert!**", "embeds": embeds[i:i + 10]}
-    antwort = requests.post(DISCORD_WEBHOOK_URL, json=daten, timeout=10)
-    antwort.raise_for_status()
+def baue_uebersicht(ergebnisse, stand):
+  """Erstes Embed der Live-Nachricht: alle Routen auf einen Blick."""
+  zeilen = []
+  for (titel, ein, _, _), r in ergebnisse:
+    symbol = "✅" if r["lohnt"] else "❌"
+    zeilen.append(
+        f"{symbol} **{titel}**: {'+' if r['lohnt'] else ''}"
+        f"{gold(r['gewinn_stack'])} / Stack ({zahl(r['marge'], 1)} %)"
+        f" · lohnt bis {gold(r['break_even_ek'])} EK"
+        f" (aktuell {gold(r['ek_roh'])})"
+    )
+  lohnend = sum(1 for _, r in ergebnisse if r["lohnt"])
+  return {
+      "title": "📊 GW Salvage-Übersicht",
+      "description": (
+          f"**{lohnend} von {len(ergebnisse)} Routen lohnen sich gerade.**\n\n"
+          + "\n".join(zeilen)
+          + f"\n\nHändlerpreise von <t:{int(stand.timestamp())}:R>"
+      ),
+      "color": 0x2ECC71 if lohnend else 0x95A5A6,
+      "footer": {"text": "Zuletzt geprüft"},
+      "timestamp": datetime.now(timezone.utc).isoformat(),
+  }
+
+
+def webhook_basis():
+  return DISCORD_WEBHOOK_URL.split("?")[0].rstrip("/")
+
+
+def lade_nachricht_id():
+  try:
+    with open(NACHRICHT_ID_DATEI) as f:
+      return f.read().strip() or None
+  except OSError:
+    return None
+
+
+def speichere_nachricht_id(nachricht_id):
+  try:
+    os.makedirs(os.path.dirname(NACHRICHT_ID_DATEI), exist_ok=True)
+    with open(NACHRICHT_ID_DATEI, "w") as f:
+      f.write(nachricht_id)
+  except OSError as e:
+    print(f"Warnung: Nachrichten-ID nicht gespeichert ({e})")
+
+
+def aktualisiere_discord(embeds, nachricht_id):
+  """Bearbeitet die Live-Nachricht; legt sie neu an, falls es keine gibt.
+
+  Gibt die ID der Nachricht zurück.
+  """
+  daten = {"content": "", "embeds": embeds[:10]}  # Discord: max. 10 Embeds
+  if nachricht_id:
+    antwort = requests.patch(
+        f"{webhook_basis()}/messages/{nachricht_id}", json=daten, timeout=10
+    )
+    if antwort.status_code != 404:  # 404 = Nachricht wurde gelöscht
+      antwort.raise_for_status()
+      return nachricht_id
+    print("Alte Discord-Nachricht nicht mehr da, lege eine neue an.")
+
+  antwort = requests.post(
+      f"{webhook_basis()}?wait=true", json=daten, timeout=10
+  )
+  antwort.raise_for_status()
+  nachricht_id = antwort.json()["id"]
+  speichere_nachricht_id(nachricht_id)
+  print(f"Neue Discord-Nachricht angelegt (ID {nachricht_id}).")
+  return nachricht_id
 
 
 def zeige_preise():
@@ -251,42 +318,32 @@ def zeige_routen():
 
 
 def starten():
-  print("Dynamischer Gewinn-Tracker gestartet...")
+  print("GW-Salvage-Tracker gestartet...")
   for _, ein, aus, _ in ROUTEN:
     for name in (ein, aus):
       if name not in MATERIALIEN:
         raise SystemExit(f"Unbekanntes Material in ROUTEN: {name}")
-  alert_aktiv = {route[0]: False for route in ROUTEN}
+  nachricht_id = lade_nachricht_id()
 
   while True:
     try:
       preise, stand = hole_kamadan_preise()
-      embeds = []
-      log = []
-
       ergebnisse = sorted(
           ((route, berechne(route, preise)) for route in ROUTEN),
           key=lambda x: x[1]["gewinn_stack"],
           reverse=True,
       )
-      for route, r in ergebnisse:
-        log.append(
-            f"{route[0]}: {gold(r['gewinn_stack'])}/Stack"
-            f" ({zahl(r['marge'], 1)} %)"
-        )
+      print(" | ".join(
+          f"{route[0]}: {gold(r['gewinn_stack'])}/Stack"
+          f" ({zahl(r['marge'], 1)} %)"
+          for route, r in ergebnisse
+      ))
 
-        if r["lohnt"]:
-          if not alert_aktiv[route[0]]:
-            embeds.append(baue_embed(route, r, stand))
-            alert_aktiv[route[0]] = True
-        else:
-          alert_aktiv[route[0]] = False
-
-      print(" | ".join(log))
-
-      if embeds:
-        sende_discord(embeds)
-        print("-> Gewinn-Alert an Discord gesendet!")
+      # Eine Live-Nachricht: Übersicht + Details zu jeder lohnenden Route
+      embeds = [baue_uebersicht(ergebnisse, stand)]
+      embeds += [baue_embed(route, r, stand) for route, r in ergebnisse
+                 if r["lohnt"]]
+      nachricht_id = aktualisiere_discord(embeds, nachricht_id)
 
     except Exception as e:
       print(f"Fehler: {e}")
