@@ -29,8 +29,8 @@ Das Script läuft in einem Docker-Container. Die Datei `script.py` wird nur eing
 **1. Projekt herunterladen**
 
 ```bash
-git clone https://github.com/habobababo/gw-trade.git
-cd gw-trade
+git clone https://github.com/habobababo/gw-notify.git
+cd gw-notify
 ```
 
 Ohne git: Auf GitHub auf *Code → Download ZIP* klicken, das ZIP entpacken und im Terminal in den Ordner wechseln.
