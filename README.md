@@ -5,6 +5,8 @@ Ein kleines Python-Script, das regelmäßig die Händlerpreise in Kamadan (Guild
 - **Leinen → Fasern:** Einkaufspreis *Bolt of Linen* × 2,8571 ist kleiner als der Verkaufspreis von *Plant Fiber* (10er-Stack)
 - **Stahl → Eisen:** Einkaufspreis *Steel Ingot* × 2,22 ist kleiner als der Verkaufspreis von *Iron Ingot* (10er-Stack)
 
+Der Alert zeigt Einkauf, Ertrag, Erlös und Gewinn pro Stack (250 Stück), die Marge, eine Hochrechnung auf mehrere Stacks und den Einkaufspreis, bis zu dem es sich noch lohnt. Beträge ab 1000 Gold stehen in Platin (1p = 1000g).
+
 Pro Gelegenheit kommt nur ein Alert. Ein neuer kommt erst, wenn die Gelegenheit zwischendurch vorbei war.
 
 Das Script läuft in einem Docker-Container. Die Datei `script.py` wird nur eingebunden (gemountet) und nicht ins Image kopiert. Wenn du sie änderst, reicht ein Neustart des Containers, ein Neubau ist nicht nötig.
@@ -75,7 +77,7 @@ Der Container läuft danach im Hintergrund. Er startet nach einem Neustart des R
 Wenn alles läuft, erscheint im Log jede Minute eine Zeile wie diese:
 
 ```
-Leinen-Check: 285.71g vs. Fibre VK 300g | Stahl-Check: 444.0g vs. Iron VK 400g
+Leinen → Fasern: 7p 502g/Stack (7,7 %) | Stahl → Eisen: 3p 153g/Stack (12,6 %)
 ```
 
 ---
@@ -134,6 +136,8 @@ Diese Variante braucht keinen eigenen Image-Build. Sie nutzt das offizielle Pyth
 In `script.py` stehen oben die Einstellungen:
 
 - `FAKTOR_LEINEN` und `FAKTOR_STAHL`: die Umrechnungsfaktoren für den Vergleich
+- `STACK`: Stück pro Stack (250)
+- `HOCHRECHNUNG_STACKS`: für wie viele Stacks der Gewinn hochgerechnet wird (Standard: 1, 5, 10)
 - `API_URL`: die Adresse, von der die Preise kommen
 
 Nach einer Änderung führst du `docker compose restart` aus.
