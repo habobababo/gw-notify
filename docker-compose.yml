@@ -1,0 +1,9 @@
+services:
+  gw-trade:
+    build: .
+    container_name: gw-trade
+    restart: unless-stopped
+    volumes:
+      - ./script.py:/app/script.py:ro
+    env_file:
+      - .env
