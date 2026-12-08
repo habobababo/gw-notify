@@ -94,6 +94,41 @@ Logs zeigst du mit `docker logs -f gw-trade` an, stoppen kannst du mit `docker r
 
 ---
 
+## Mit Arcane (Docker-Weboberfläche)
+
+Mit [Arcane](https://getarcane.app) verwaltest du Docker im Browser. Die Konfiguration trägst du dort ein, nur `script.py` muss einmal auf den Server.
+
+**1. Script auf den Server legen**
+
+Auf dem Server, auf dem Arcane läuft (per SSH):
+
+```bash
+git clone https://github.com/habobababo/gw-notify.git /opt/gw-notify
+```
+
+Wenn du einen anderen Ordner als `/opt/gw-notify` nimmst, musst du den Pfad in Schritt 2 unter `volumes:` anpassen.
+
+**2. Projekt in Arcane anlegen**
+
+1. In Arcane auf **Projects** gehen (in älteren Versionen heißt das **Stacks**) und ein neues Projekt erstellen, z. B. mit dem Namen `gw-notify`
+2. Den Inhalt von [`arcane-compose.yml`](arcane-compose.yml) aus diesem Repo komplett in das Compose-Feld kopieren
+3. In das Feld für die Umgebungsvariablen (`.env`) Folgendes eintragen:
+   ```
+   DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/123.../abc...
+   PRUEF_INTERVALL=60
+   ```
+4. Speichern und **Deploy** bzw. **Start** klicken
+
+Diese Variante braucht keinen eigenen Image-Build. Sie nutzt das offizielle Python-Image und installiert die Abhängigkeit beim Start. Der erste Start dauert deshalb ein paar Sekunden länger.
+
+**3. Im Alltag**
+
+- **Logs:** Projekt öffnen und den Container `gw-notify` anklicken, dann **Logs** öffnen
+- **Webhook oder Intervall ändern:** Die `.env` im Projekt bearbeiten, dann das Projekt neu deployen
+- **`script.py` geändert oder Update geholt** (auf dem Server `cd /opt/gw-notify && git pull`): Den Container in Arcane neu starten
+
+---
+
 ## Anpassen
 
 In `script.py` stehen oben die Einstellungen:
