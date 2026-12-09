@@ -8,7 +8,10 @@ Ein kleines Python-Script, das regelmäßig die Händlerpreise in Kamadan (Guild
 In Discord gibt es **genau eine Nachricht**, die bei jeder Prüfung bearbeitet wird. Es stapeln sich also keine Nachrichten. Sie enthält:
 
 - **Guild Wars heute:** die aktuellen Dailies mit Wiki-Links: Zaishen Mission (mit geschätzter Spielzeit), Bounty, Vanquish und Combat, Wanted by the Shining Blade, Vanguard Quest, Nicholas Sandford, Nicholas the Traveler und der Weekly Bonus. Dazu ein Countdown bis zum nächsten Reset. Die Dailies wechseln um 16:00 UTC, das ist 17 Uhr deutscher Winterzeit.
-- eine Übersicht aller Routen: lohnt sich ja oder nein, Gewinn pro Stack, Marge, Einkaufspreis, bis zu dem es sich lohnt
+- eine Übersicht aller Routen: lohnt sich ja oder nein, Gewinn pro Stack, Marge, Einkaufspreis, bis zu dem es sich lohnt. Darunter stehen immer Einkaufs- und Verkaufspreis (EK/VK) jedes Routen-Materials, auch wenn sich gerade nichts lohnt.
+- **Langzeit-Statistik** für Eisen, Fasern, Stahl und Leinen. Die Händler-Historie reicht zurück bis Februar 2026. Je Material gibt es den aktuellen Preis, den Schnitt über 7, 30 und 90 Tage, Minimum und Maximum, den Trend und die Einordnung gegenüber den letzten 90 Tagen. Dazu eine Grafik mit dem Preisverlauf und dem Gewinn pro Stack je Route.
+- **Beste Verkaufszeit:** Aus den letzten 60 Tagen rechnet das Script, wie stark der Preis je Uhrzeit und Wochentag schwankt. Es nennt das beste Zeitfenster, den nächsten Top-Termin und den dann erwarteten Preis. Für Eisen und Fasern gilt das beim Verkaufen, für Stahl und Leinen beim Einkaufen. Das ist ein statistisches Muster, keine Garantie.
+- **Herstellung:** was die Crafter-Waren kosten (Conset, Armor of Salvation, Grail of Might, Essence of Celerity, Powerstone of Courage, Scroll of Resurrection, Star of Transference, Perfect Salvage Kit). Die Rangliste ist nach Gewinn pro Skillpunkt sortiert. Material wird zum Händler-EK gerechnet oder per Salvage, wenn das billiger ist: Eisen aus Stahl ergibt ca. 4,5 Eisen pro Stahl, plus 4g Salvage-Kit pro Vorgang. Den Verkaufspreis liest das Script aus dem Kamadan-Handelschat (Median der WTS-Angebote der letzten 60 Tage). Findet es zu wenige Angebote, nimmt es einen Festpreis.
 - für jede Route, die sich gerade lohnt, die Details: Einkauf, Ertrag, Erlös und Gewinn pro Stack (250 Stück) und eine Hochrechnung auf mehrere Stacks
 
 Beträge ab 1000 Gold stehen in Platin (1p = 1000g).
@@ -79,6 +82,8 @@ Der Container läuft danach im Hintergrund. Er startet nach einem Neustart des R
 | Nach Änderung an `script.py` | `docker compose restart`              |
 | Nach Änderung an `.env`     | `docker compose up -d`                 |
 | Update von GitHub holen     | `git pull` und danach `docker compose up -d --build` |
+
+Nach dem Start lädt ein Hintergrund-Thread einmal die komplette Preis-Historie (wenige Sekunden pro Material, die API erlaubt 5 Anfragen pro 30 Sekunden) und liest die Chatpreise (ca. 3 Minuten). Bis dahin fehlt die Statistik in der Nachricht, und die Herstellung rechnet mit Festpreisen. Die Historie liegt danach in `data/historie/`, die Chatpreise in `data/markt.json`. Später wird nur noch nachgeladen.
 
 Wenn alles läuft, erscheint im Log jede Minute eine Zeile wie diese:
 
@@ -155,6 +160,17 @@ In `script.py` stehen oben die Einstellungen:
 - `HOCHRECHNUNG_STACKS`: für wie viele Stacks der Gewinn hochgerechnet wird (Standard: 1, 5, 10)
 - `API_URL`: die Adresse, von der die Preise kommen
 
+Weitere Einstellungen über Umgebungsvariablen (`.env`): `STAT_INTERVALL` (Sekunden zwischen zwei Statistik-Aktualisierungen, Standard 3600), `MARKT_INTERVALL` (Chatpreise, Standard 21600 = 6 Stunden) und `ZEITZONE` (für die Uhrzeiten der Prognose, Standard `Europe/Berlin`).
+
+In `statistik.py` stehen `PROFIL_TAGE` (wie viele Tage in das Uhrzeit-Muster einfließen) und `MUSTER_SCHWELLE` (darunter heißt es „kein deutliches Muster“).
+
+In `herstellung.py` stehen:
+
+- `REZEPTE` und `PAKETE`: Gold und Material pro Rezept, laut Guild Wars Wiki. Jedes Rezept braucht zusätzlich einen Skillpunkt.
+- `FESTPREISE`: Verkaufspreise in Gold, falls im Chat zu wenig gefunden wird
+- `SKILLPUNKT_WERT`: Gold pro Skillpunkt, der als Kosten angerechnet wird (Standard 0)
+- `KIT_PRO_SALVAGE`: Kosten pro Salvage-Vorgang (Standard 4g)
+
 In `daily.py` steht `MISSION_DAUER`, die Spielzeit pro Zaishen-Mission in Minuten. Das sind grobe Schätzwerte für den Normalmodus mit Helden. Trag gern eigene Zeiten ein.
 
 Die Rotationen der Dailies stammen aus [GWToolbox++](https://github.com/gwdevhub/GWToolboxpp). Das Script rechnet sie selbst aus und braucht dafür keine Internetabfrage.
@@ -171,9 +187,15 @@ docker compose run --rm gw-trade python /app/script.py --preise
 
 # Alle Routen nach Gewinn pro Stack sortiert, mit Marge und Break-even
 docker compose run --rm gw-trade python /app/script.py --routen
+
+# Langzeit-Statistik und beste Verkaufszeit, Grafik landet in data/statistik.png
+docker compose run --rm gw-trade python /app/script.py --statistik
+
+# Herstellungskosten (u. a. 1x Conset) und Gewinn je Crafter-Ware
+docker compose run --rm gw-trade python /app/script.py --herstellung
 ```
 
-Ohne Docker geht auch direkt `python script.py --preise` oder `python script.py --routen`.
+Ohne Docker geht auch direkt `python script.py --preise` (bzw. `--routen`, `--statistik`, `--herstellung`).
 
 ---
 
@@ -183,4 +205,6 @@ Ohne Docker geht auch direkt `python script.py --preise` oder `python script.py 
 - **Keine Discord-Nachricht:** Prüf, ob die Webhook-URL in `.env` stimmt. Danach `docker compose up -d` ausführen.
 - **Neue Nachricht statt der alten gewünscht:** Lösch die alte Nachricht einfach in Discord. Das Script merkt das und legt beim nächsten Durchlauf eine neue an. Die ID der aktuellen Nachricht steht in `data/discord_message_id`.
 - **`ModuleNotFoundError: No module named 'daily'` oder „daily.py nicht gefunden“:** Der Container läuft noch mit alten Einstellungen. Führ `git pull` und danach `docker compose up -d` aus. `restart` reicht nach Änderungen an der Compose-Datei nicht. Prüf außerdem mit `ls -la daily.py`, ob `daily.py` eine Datei ist und kein leerer Ordner. Einen leeren Ordner hat Docker angelegt, als die Datei noch fehlte: einfach löschen und `git pull` wiederholen.
+- **Keine Grafik in der Statistik:** `matplotlib` fehlt. Mit `docker compose up -d --build` neu bauen, in Arcane die aktuelle `arcane-compose.yml` übernehmen und neu deployen.
+- **Marktpreis wirkt falsch:** Die Chatpreise sind Freitext. Das Script erkennt die meisten Formate („40 Essences 15e“, „x2 for 2k“, „20=7e“, „1e/ea“). Preise in Armbraces („2a“) und Bündelpreise („all for 10e“) lässt es aus. Bei wenigen Angeboten ist der Median grob. Trag dann einen Festpreis in `FESTPREISE` ein und setz `MIN_ANGEBOTE` hoch.
 - **`docker: command not found` oder Fehler beim Verbinden zum Docker-Daemon:** Docker ist nicht installiert oder Docker Desktop läuft nicht.

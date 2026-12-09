@@ -1,16 +1,19 @@
 # Compose-Datei für Arcane (oder jede andere Docker-Web-Oberfläche).
 # Braucht keinen Build: nutzt das offizielle Python-Image und installiert
-# beim Start "requests". script.py liegt auf dem Server unter /opt/gw-notify.
+# beim Start "requests", "matplotlib" und "tzdata". script.py liegt auf dem Server unter /opt/gw-notify.
 services:
   gw-notify:
     image: python:3.12-slim
     container_name: gw-notify
     restart: unless-stopped
     working_dir: /app
-    command: sh -c "pip install --no-cache-dir -q requests && python -u /app/script.py"
+    command: sh -c "pip install --no-cache-dir -q requests matplotlib tzdata && python -u /app/script.py"
     volumes:
       - /opt/gw-notify:/app:ro
       - /opt/gw-notify/data:/app/data
     environment:
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL}
       PRUEF_INTERVALL: ${PRUEF_INTERVALL:-60}
+      STAT_INTERVALL: ${STAT_INTERVALL:-3600}
+      MARKT_INTERVALL: ${MARKT_INTERVALL:-21600}
+      ZEITZONE: ${ZEITZONE:-Europe/Berlin}
