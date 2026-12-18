@@ -247,6 +247,60 @@ def marktpreis(nachrichten, muster, ecto):
   return ergebnis
 
 
+# ---------------------------------------------------------------- Ekto
+
+# Ekto-Preise im Chat stehen in Gold/Platin: "WTS ecto 18k ea",
+# "WTB Ectos 6e/100k", "6.5 Ectos = 100k", "6 ectos 100k"
+ECTO_SUCHE = "ecto"
+ECTO_GRENZEN = (3000, 40000)  # plausibler Preis pro Ekto in Gold
+_ZAHL = r"(\d+(?:[.,]\d+)?)"
+_GOLD = _ZAHL + r"\s*(k|p|plat)\b"
+ECTO_MENGE = re.compile(
+    _ZAHL + r"\s*(?:e|ectos?|globs?(?:\s+of\s+ectoplasm)?)\s*"
+    r"(?:=|/|for|:|-|@)?\s*" + _GOLD, re.I)
+ECTO_STUECK = re.compile(
+    r"\b(?:ectos?|ectoplasm|globs?(?:\s+of\s+ectoplasm)?)\b\s*"
+    r"(?:for|@|=|:|-|at)?\s*" + _GOLD, re.I)
+ECTO_SEITE = re.compile(r"\b(wts|selling|sell|wtb|buying|buy)\b", re.I)
+
+
+def lies_ecto_preise(nachricht):
+  """Findet (seite, gold_pro_ekto) in einer Chat-Nachricht."""
+  funde, seite = [], None
+  for teil in TRENNER.split(nachricht):
+    teil = teil.replace("\\", " ")
+    marker = ECTO_SEITE.findall(teil)
+    if marker:
+      seite = "wts" if marker[0].lower().startswith(("wts", "sell")) \
+          else "wtb"
+    if seite is None:
+      continue
+    belegt = []
+    for m in ECTO_MENGE.finditer(teil):
+      menge = float(m.group(1).replace(",", "."))
+      gold = _gold(m.group(2), m.group(3), 0)
+      if re.match(r"\s*/?\s*(?:ea|each|per|pro)\b", teil[m.end():], re.I):
+        menge = 1  # "2 ecto for 18k each"
+      if menge > 0:
+        funde.append((seite, gold / menge))
+        belegt.append(m.span())
+    for m in ECTO_STUECK.finditer(teil):
+      if not any(a <= m.start() < b for a, b in belegt):
+        funde.append((seite, _gold(m.group(1), m.group(2), 0)))
+  von, bis = ECTO_GRENZEN
+  return [(s, g) for s, g in funde if von <= g <= bis]
+
+
+def ecto_marktpreis(nachrichten):
+  """Median WTS/WTB pro Ekto, wiederholte Nachrichten nur einmal."""
+  gesehen = {"wts": {}, "wtb": {}}
+  for n in nachrichten:
+    for seite, gold in lies_ecto_preise(n["m"]):
+      gesehen[seite][(n.get("s"), round(gold, -2))] = gold
+  return {seite: (st.median(w.values()) if w else None, len(w))
+          for seite, w in gesehen.items()}
+
+
 def aktualisiere_markt(ordner, ecto):
   """Holt Chat-Preise für alle Produkte und speichert sie in markt.json."""
   markt = {}
@@ -258,6 +312,10 @@ def aktualisiere_markt(ordner, ecto):
       continue
     markt[produkt] = marktpreis(nachrichten, muster, ecto)
   markt = {"stand": time.time(), "ecto": ecto, "preise": markt}
+  try:
+    markt["ecto_spieler"] = ecto_marktpreis(hole_nachrichten(ECTO_SUCHE))
+  except Exception as e:
+    print(f"Marktpreis Ekto: Fehler ({e})")
   try:
     with open(os.path.join(ordner, "markt.json"), "w") as f:
       json.dump(markt, f)

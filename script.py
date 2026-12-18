@@ -262,6 +262,25 @@ def preis_zeilen(preise):
   return zeilen
 
 
+def ecto_zeilen(preise):
+  """Ekto-Preis beim Händler und bei Spielern (Chat-Median)."""
+  h = preise["Glob of Ectoplasm"]
+  zeilen = [f"Händler: EK **{gold(h['buy'])}** · VK **{gold(h['sell'])}**"]
+  markt = HINTERGRUND["markt"] or {}
+  spieler = markt.get("ecto_spieler")
+  if spieler:
+    teile = []
+    for seite, wort in (("wts", "WTS"), ("wtb", "WTB")):
+      wert, n = spieler.get(seite) or (None, 0)
+      if wert:
+        teile.append(f"{wort} **~{gold(wert)}** ({n}×)")
+    zeilen.append("Spieler (Chat, Median): "
+                  + (" · ".join(teile) or "keine Angebote gefunden"))
+  else:
+    zeilen.append("Spieler: Chatpreise noch nicht geladen")
+  return zeilen
+
+
 def baue_uebersicht(ergebnisse, stand, preise):
   """Erstes Embed der Live-Nachricht: alle Routen auf einen Blick."""
   zeilen = []
@@ -281,6 +300,8 @@ def baue_uebersicht(ergebnisse, stand, preise):
           + "\n".join(zeilen)
           + "\n\n**Händlerpreise jetzt** (EK = du kaufst, VK = du verkaufst)\n"
           + "\n".join(preis_zeilen(preise))
+          + "\n\n**🟣 Ektoplasma** (pro Stück)\n"
+          + "\n".join(ecto_zeilen(preise))
           + f"\n\nHändlerpreise von <t:{int(stand.timestamp())}:R>"
       ),
       "color": 0x2ECC71 if lohnend else 0x95A5A6,
@@ -482,7 +503,8 @@ def hintergrund_schleife():
       print(f"Statistik-Fehler: {e}")
 
     markt = HINTERGRUND["markt"]
-    if not markt or time.time() - markt["stand"] >= MARKT_INTERVALL:
+    if (not markt or "ecto_spieler" not in markt
+        or time.time() - markt["stand"] >= MARKT_INTERVALL):
       try:
         preise, _ = hole_kamadan_preise()
         HINTERGRUND["markt"] = herstellung.aktualisiere_markt(
@@ -625,7 +647,8 @@ def zeige_herstellung():
   """Herstellungskosten und Gewinn (Aufruf: script.py --herstellung)."""
   preise, stand = hole_kamadan_preise()
   markt = herstellung.lade_markt(DATEN_ORDNER)
-  if not markt or time.time() - markt["stand"] >= MARKT_INTERVALL:
+  if (not markt or "ecto_spieler" not in markt
+      or time.time() - markt["stand"] >= MARKT_INTERVALL):
     print("Lese Spielerpreise aus dem Kamadan-Chat (ca. 2-4 Minuten) ...")
     markt = herstellung.aktualisiere_markt(DATEN_ORDNER, ecto_preis(preise))
   HINTERGRUND["markt"] = markt
@@ -638,6 +661,8 @@ def zeige_herstellung():
     print(f"{x['produkt']:<24}{x['skillpunkte']:>3}{gold(x['kosten']):>12}"
           f"{gold(x['preis']):>12}{quelle:>16}{gold(x['gewinn']):>12}"
           f"{gold(x['gewinn_sp']):>12}")
+  print("\nEktoplasma: " + " | ".join(
+      z.replace("**", "") for z in ecto_zeilen(preise)))
   print()
   for x in herstellung_auswertung(preise):
     if x["produkt"] == "Conset":
