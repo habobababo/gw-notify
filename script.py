@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 import requests
 
+import angebote
 import herstellung
 import statistik
 
@@ -42,6 +43,9 @@ NACHRICHT_ID_DATEI = os.environ.get(
 STAT_INTERVALL = int(os.environ.get("STAT_INTERVALL", "3600"))
 # Spielerpreise aus dem Kamadan-Chat: alle X Sekunden neu einlesen
 MARKT_INTERVALL = int(os.environ.get("MARKT_INTERVALL", "21600"))
+# Zweite Discord-Nachricht: Chat-Angebote über 10 Ektos (siehe angebote.py)
+ANGEBOT_INTERVALL = int(os.environ.get("ANGEBOT_INTERVALL", "120"))
+ANGEBOT_ID_DATEI = os.path.join(DATEN_ORDNER, "discord_angebote_id")
 GRAFIK_NAME = "statistik.png"
 # ---------------------
 
@@ -88,12 +92,25 @@ MATERIALIEN = {
     "Jadeite Shard": (6533, 1),
 }
 
-# Routen, die überwacht werden. Faktor = so viele "ein" braucht man für
-# 10 Stück "aus". Neue Route = neue Zeile; Namen siehe MATERIALIEN oben.
+# Routen, die überwacht werden. "ein" und "aus" sind Stück pro Vorgang,
+# "gold" die Gebühr beim Handwerker. Namen siehe MATERIALIEN oben.
+# Salvage-Mengen: Mittelwert laut Guild Wars Wiki (Leder 6-8, Stahl 4-5,
+# Leinen 3-4). "statistik": Langzeit-Statistik und Grafik zeigen.
 ROUTEN = [
-    # (Titel,             ein,             aus,           Faktor)
-    ("Leinen → Fasern", "Bolt of Linen", "Plant Fiber", 2.8571),
-    ("Stahl → Eisen", "Steel Ingot", "Iron Ingot", 2.22),
+    {"titel": "Leinen → Fasern", "statistik": True,
+     "ein": {"Bolt of Linen": 1}, "aus": {"Plant Fiber": 3.5}},
+    {"titel": "Stahl → Eisen", "statistik": True,
+     "ein": {"Steel Ingot": 1}, "aus": {"Iron Ingot": 4.5}},
+    {"titel": "Lederquadrat → Gerbfellquadrat",
+     "ein": {"Leather Square": 1}, "aus": {"Tanned Hide Square": 7}},
+    {"titel": "Fasern + Glitzerstaub → Damastballen", "gold": 200,
+     "ein": {"Plant Fiber": 5, "Pile of Glittering Dust": 5},
+     "aus": {"Bolt of Damask": 1}},
+    {"titel": "Eisen + Holzkohle + Glitzerstaub → Deldrimor-Stahl",
+     "gold": 200,
+     "ein": {"Iron Ingot": 10, "Lump of Charcoal": 1,
+             "Pile of Glittering Dust": 5},
+     "aus": {"Deldrimor Steel Ingot": 1}},
 ]
 
 
@@ -150,86 +167,77 @@ def hole_kamadan_preise():
 
 
 def berechne(route, preise):
-  """Rechnet eine Salvage-Route pro Stück und pro Stack durch."""
-  _, ein, aus, faktor = route
-  ek = preise[ein]["buy"] / einheit(ein)  # Gold pro Stück Einkauf
-  vk = preise[aus]["sell"] / einheit(aus)  # Gold pro Stück Verkauf
-  ertrag_pro_stueck = 10 / faktor  # Verkaufs-Material pro Einkaufs-Material
+  """Rechnet eine Route für einen Stack durch (STACK Vorgänge).
 
-  kosten_stack = ek * STACK
-  ertrag_menge = STACK * ertrag_pro_stueck
-  erloes_stack = ertrag_menge * vk
-  gewinn_stack = erloes_stack - kosten_stack
+  Beim Salvagen ist das ein Stack Einkauf, beim Herstellen ein Stack Ware.
+  """
+  ein, aus = route["ein"], route["aus"]
+  gebuehr = route.get("gold", 0)
+  material = sum(m * preise[n]["buy"] / einheit(n) for n, m in ein.items())
+  erloes = sum(m * preise[n]["sell"] / einheit(n) for n, m in aus.items())
+  kosten = material + gebuehr
+  gewinn_stack = (erloes - kosten) * STACK
+
+  if len(ein) == 1:  # höchster EK ohne Verlust
+    (name, menge), = ein.items()
+    seite = "EK"
+    grenze = (erloes - gebuehr) / menge * einheit(name)
+    aktuell = preise[name]["buy"]
+  else:  # niedrigster VK ohne Verlust
+    (name, menge), = aus.items()
+    seite = "VK"
+    grenze = kosten / menge * einheit(name)
+    aktuell = preise[name]["sell"]
 
   return {
-      "ek_roh": preise[ein]["buy"],
-      "vk_roh": preise[aus]["sell"],
-      "kosten_stack": kosten_stack,
-      "ertrag_menge": ertrag_menge,
-      "ertrag_stacks": ertrag_menge / STACK,
-      "erloes_stack": erloes_stack,
+      "kosten_stack": kosten * STACK,
+      "gebuehr_stack": gebuehr * STACK,
+      "erloes_stack": erloes * STACK,
       "gewinn_stack": gewinn_stack,
-      "marge": gewinn_stack / kosten_stack * 100 if kosten_stack else 0,
-      "break_even_ek": vk * 10 / faktor,  # max. EK pro Stück ohne Verlust
+      "marge": gewinn_stack / (kosten * STACK) * 100 if kosten else 0,
+      "grenze": grenze,
+      "grenze_aktuell": aktuell,
+      "grenze_name": name,
+      "grenze_text": f"lohnt {'bis' if seite == 'EK' else 'ab'}"
+                     f" {gold(grenze)} {seite} (aktuell {gold(aktuell)})",
       "lohnt": gewinn_stack > 0,
   }
 
 
-def baue_embed(route, r, stand):
-  titel, ein, aus, faktor = route
-  einheit_ein = "Stück" if einheit(ein) == 1 else "10 Stück"
-  einheit_aus = "Stück" if einheit(aus) == 1 else "10 Stück"
+def baue_embed(route, r, preise):
+  """Detail-Embed einer Route, die sich gerade lohnt."""
+  def posten(mengen, seite):
+    return [f"{zahl(m * STACK)}× {n}:"
+            f" **{gold(m * STACK * preise[n][seite] / einheit(n))}**"
+            for n, m in mengen.items()]
 
+  einkauf = posten(route["ein"], "buy")
+  if r["gebuehr_stack"]:
+    einkauf.append(f"Handwerker: **{gold(r['gebuehr_stack'])}**")
+  if len(einkauf) > 1:
+    einkauf.append(f"Zusammen: **{gold(r['kosten_stack'])}**")
   hochrechnung = "\n".join(
-      f"{n} Stack{'s' if n > 1 else ''} ({zahl(n * STACK)} {ein}):"
-      f" **+{gold(r['gewinn_stack'] * n)}**"
+      f"{n} Stack{'s' if n > 1 else ''}: **+{gold(r['gewinn_stack'] * n)}**"
       for n in HOCHRECHNUNG_STACKS
   )
-
   return {
-      "title": f"💰 {titel} lohnt sich!",
+      "title": f"💰 {route['titel']} lohnt sich!",
       "color": 0x2ECC71,
       "fields": [
-          {
-              "name": "📥 Einkauf",
-              "value": (
-                  f"{ein}: **{gold(r['ek_roh'])}** / {einheit_ein}\n"
-                  f"1 Stack ({STACK}): **{gold(r['kosten_stack'])}**"
-              ),
-              "inline": True,
-          },
-          {
-              "name": "📤 Verkauf",
-              "value": (
-                  f"{aus}: **{gold(r['vk_roh'])}** / {einheit_aus}\n"
-                  f"Ertrag: {zahl(r['ertrag_menge'])} Stück"
-                  f" ({zahl(r['ertrag_stacks'], 2)} Stacks)\n"
-                  f"Erlös: **{gold(r['erloes_stack'])}**"
-              ),
-              "inline": True,
-          },
+          {"name": "📥 Einkauf", "value": "\n".join(einkauf), "inline": True},
+          {"name": "📤 Verkauf",
+           "value": "\n".join(posten(route["aus"], "sell")), "inline": True},
           {
               "name": "📈 Gewinn pro Stack",
               "value": (
                   f"**+{gold(r['gewinn_stack'])}**"
-                  f" ({zahl(r['marge'], 1)} % Marge)"
+                  f" ({zahl(r['marge'], 1)} % Marge)\n"
+                  f"{r['grenze_name']}: {r['grenze_text']}"
               ),
               "inline": False,
           },
-          {
-              "name": "🧮 Hochgerechnet",
-              "value": hochrechnung,
-              "inline": False,
-          },
-          {
-              "name": "⚖️ Break-even",
-              "value": (
-                  f"Lohnt sich bis zu einem EK von **{gold(r['break_even_ek'])}**"
-                  f" pro {ein} (aktuell {gold(r['ek_roh'])}).\n"
-                  f"Faktor {zahl(faktor, 4)} {ein} = 10 {aus}"
-              ),
-              "inline": False,
-          },
+          {"name": "🧮 Hochgerechnet", "value": hochrechnung,
+           "inline": False},
       ],
       "footer": {
           "text": (
@@ -240,11 +248,16 @@ def baue_embed(route, r, stand):
   }
 
 
-def routen_materialien():
-  """Alle Materialien aus ROUTEN in Reihenfolge, ohne Doppelte."""
+def statistik_routen():
+  """Routen mit Langzeit-Statistik (nur 1 Material rein, 1 raus)."""
+  return [r for r in ROUTEN if r.get("statistik")]
+
+
+def routen_materialien(routen):
+  """Alle Materialien der Routen in Reihenfolge, ohne Doppelte."""
   namen = []
-  for _, ein, aus, _ in ROUTEN:
-    for name in (aus, ein):
+  for route in routen:
+    for name in [*route["aus"], *route["ein"]]:
       if name not in namen:
         namen.append(name)
   return namen
@@ -253,11 +266,11 @@ def routen_materialien():
 def preis_zeilen(preise):
   """EK und VK jedes Routen-Materials, unabhängig davon, ob es sich lohnt."""
   zeilen = []
-  for name in routen_materialien():
-    pro = "Stück" if einheit(name) == 1 else f"{einheit(name)} Stück"
+  for name in routen_materialien(ROUTEN):
+    pro = "" if einheit(name) == 1 else f" ({einheit(name)}×)"
     zeilen.append(
-        f"{name}: EK **{gold(preise[name]['buy'])}**"
-        f" · VK **{gold(preise[name]['sell'])}** / {pro}"
+        f"{name}{pro}: {gold(preise[name]['buy'])}"
+        f" · {gold(preise[name]['sell'])}"
     )
   return zeilen
 
@@ -284,13 +297,12 @@ def ecto_zeilen(preise):
 def baue_uebersicht(ergebnisse, stand, preise):
   """Erstes Embed der Live-Nachricht: alle Routen auf einen Blick."""
   zeilen = []
-  for (titel, ein, _, _), r in ergebnisse:
+  for route, r in ergebnisse:
     symbol = "✅" if r["lohnt"] else "❌"
     zeilen.append(
-        f"{symbol} **{titel}**: {'+' if r['lohnt'] else ''}"
+        f"{symbol} **{route['titel']}**: {'+' if r['lohnt'] else ''}"
         f"{gold(r['gewinn_stack'])} / Stack ({zahl(r['marge'], 1)} %)"
-        f" · lohnt bis {gold(r['break_even_ek'])} EK"
-        f" (aktuell {gold(r['ek_roh'])})"
+        f" · {r['grenze_text']}"
     )
   lohnend = sum(1 for _, r in ergebnisse if r["lohnt"])
   return {
@@ -298,7 +310,7 @@ def baue_uebersicht(ergebnisse, stand, preise):
       "description": (
           f"**{lohnend} von {len(ergebnisse)} Routen lohnen sich gerade.**\n\n"
           + "\n".join(zeilen)
-          + "\n\n**Händlerpreise jetzt** (EK = du kaufst, VK = du verkaufst)\n"
+          + "\n\n**Händlerpreise jetzt** (EK · VK)\n"
           + "\n".join(preis_zeilen(preise))
           + "\n\n**🟣 Ektoplasma** (pro Stück)\n"
           + "\n".join(ecto_zeilen(preise))
@@ -323,12 +335,13 @@ def datum(ts):
 def berechne_statistik():
   """Lädt die Historie aller Routen-Materialien und rechnet alles durch."""
   jetzt = time.time()
+  routen_stat = statistik_routen()
   hist = {name: statistik.lade_historie(api_schluessel(name), DATEN_ORDNER)
-          for name in routen_materialien()}
-  ausgaenge = {aus for _, _, aus, _ in ROUTEN}
+          for name in routen_materialien(routen_stat)}
+  ausgaenge = {aus for route in routen_stat for aus in route["aus"]}
 
   materialien = []
-  for name in routen_materialien():
+  for name in routen_materialien(routen_stat):
     verkaufen = name in ausgaenge  # Ertrag einer Route -> Verkauf zählt
     seite = "sell" if verkaufen else "buy"
     materialien.append({
@@ -340,9 +353,13 @@ def berechne_statistik():
     })
 
   routen, spalten = [], []
-  for titel, ein, aus, faktor in ROUTEN:
+  for route in routen_stat:
+    titel = route["titel"]
+    (ein, menge_ein), = route["ein"].items()
+    (aus, menge_aus), = route["aus"].items()
     verlauf = statistik.routen_verlauf(
-        hist[ein], hist[aus], einheit(ein), einheit(aus), faktor, STACK)
+        hist[ein], hist[aus], einheit(ein), einheit(aus),
+        menge_aus / menge_ein, STACK)
     routen.append((titel, statistik.routen_kennzahlen(verlauf, jetzt)))
     spalten.append((titel, [(aus, einheit(aus), hist[aus]),
                             (ein, einheit(ein), hist[ein])], verlauf))
@@ -516,6 +533,34 @@ def hintergrund_schleife():
     time.sleep(STAT_INTERVALL)
 
 
+def angebote_schleife():
+  """Liest den Handelschat laufend mit und pflegt den Angebots-Beitrag."""
+  daten = angebote.lade(DATEN_ORDNER)
+  nachricht_id = lade_nachricht_id(ANGEBOT_ID_DATEI)
+  while True:
+    try:
+      daten = angebote.aktualisiere(DATEN_ORDNER, daten)
+      preise, _ = hole_kamadan_preise()
+      embeds = angebote.baue_embeds(daten, ecto_preis(preise))
+      nachricht_id = aktualisiere_discord(embeds, nachricht_id,
+                                          datei=ANGEBOT_ID_DATEI)
+    except Exception as e:
+      print(f"Angebote-Fehler: {e}")
+    time.sleep(ANGEBOT_INTERVALL)
+
+
+def zeige_angebote():
+  """Chat-Angebote über 10 Ektos (Aufruf: script.py --angebote)."""
+  print("Lese den Kamadan-Chat (beim ersten Mal ein paar Minuten) ...")
+  daten = angebote.aktualisiere(DATEN_ORDNER, angebote.lade(DATEN_ORDNER))
+  preise, _ = hole_kamadan_preise()
+  liste, kurs = angebote.teure_angebote(daten["nachrichten"],
+                                        ecto_preis(preise))
+  print(f"{len(liste)} Angebote, 1 Armbrace = {zahl(kurs, 1)}e")
+  for x in liste:
+    print(f"{zahl(x['ektos'], 1):>10}e  {x['item'][:50]:<50}  {x['spieler']}")
+
+
 def embed_laenge(embeds):
   """Zeichen, die Discord für das 6000er-Limit zählt."""
   n = 0
@@ -530,18 +575,18 @@ def webhook_basis():
   return DISCORD_WEBHOOK_URL.split("?")[0].rstrip("/")
 
 
-def lade_nachricht_id():
+def lade_nachricht_id(datei=NACHRICHT_ID_DATEI):
   try:
-    with open(NACHRICHT_ID_DATEI) as f:
+    with open(datei) as f:
       return f.read().strip() or None
   except OSError:
     return None
 
 
-def speichere_nachricht_id(nachricht_id):
+def speichere_nachricht_id(nachricht_id, datei=NACHRICHT_ID_DATEI):
   try:
-    os.makedirs(os.path.dirname(NACHRICHT_ID_DATEI), exist_ok=True)
-    with open(NACHRICHT_ID_DATEI, "w") as f:
+    os.makedirs(os.path.dirname(datei), exist_ok=True)
+    with open(datei, "w") as f:
       f.write(nachricht_id)
   except OSError as e:
     print(f"Warnung: Nachrichten-ID nicht gespeichert ({e})")
@@ -559,7 +604,8 @@ def _sende(methode, url, daten, grafik):
   )
 
 
-def aktualisiere_discord(embeds, nachricht_id, grafik=None):
+def aktualisiere_discord(embeds, nachricht_id, grafik=None,
+                         datei=NACHRICHT_ID_DATEI):
   """Bearbeitet die Live-Nachricht; legt sie neu an, falls es keine gibt.
 
   Gibt die ID der Nachricht zurück.
@@ -585,7 +631,7 @@ def aktualisiere_discord(embeds, nachricht_id, grafik=None):
   antwort = _sende("POST", f"{webhook_basis()}?wait=true", daten, grafik)
   antwort.raise_for_status()
   nachricht_id = antwort.json()["id"]
-  speichere_nachricht_id(nachricht_id)
+  speichere_nachricht_id(nachricht_id, datei)
   print(f"Neue Discord-Nachricht angelegt (ID {nachricht_id}).")
   return nachricht_id
 
@@ -607,17 +653,17 @@ def zeige_routen():
   """Alle Routen nach Gewinn pro Stack sortiert (Aufruf: script.py --routen)."""
   preise, stand = hole_kamadan_preise()
   print(f"Händlerpreise Kamadan, Stand {stand:%d.%m.%Y %H:%M} UTC")
-  print(f"{'Route':<24}{'Kosten/Stack':>14}{'Erlös/Stack':>14}"
-        f"{'Gewinn/Stack':>15}{'Marge':>9}{'Break-even EK':>15}")
+  print(f"{'Route':<52}{'Kosten/Stack':>14}{'Erlös/Stack':>14}"
+        f"{'Gewinn/Stack':>15}{'Marge':>9}  Grenze")
   ergebnisse = sorted(
       ((route, berechne(route, preise)) for route in ROUTEN),
       key=lambda x: x[1]["gewinn_stack"],
       reverse=True,
   )
   for route, r in ergebnisse:
-    print(f"{route[0]:<24}{gold(r['kosten_stack']):>14}"
+    print(f"{route['titel']:<52}{gold(r['kosten_stack']):>14}"
           f"{gold(r['erloes_stack']):>14}{gold(r['gewinn_stack']):>15}"
-          f"{zahl(r['marge'], 1) + ' %':>9}{gold(r['break_even_ek']):>15}")
+          f"{zahl(r['marge'], 1) + ' %':>9}  {r['grenze_text']}")
 
 
 def lokalzeit(ts):
@@ -674,12 +720,12 @@ def zeige_herstellung():
 
 def starten():
   print("GW-Salvage-Tracker gestartet...")
-  for _, ein, aus, _ in ROUTEN:
-    for name in (ein, aus):
-      if name not in MATERIALIEN:
-        raise SystemExit(f"Unbekanntes Material in ROUTEN: {name}")
+  for name in routen_materialien(ROUTEN):
+    if name not in MATERIALIEN:
+      raise SystemExit(f"Unbekanntes Material in ROUTEN: {name}")
   nachricht_id = lade_nachricht_id()
   threading.Thread(target=hintergrund_schleife, daemon=True).start()
+  threading.Thread(target=angebote_schleife, daemon=True).start()
 
   while True:
     try:
@@ -690,7 +736,7 @@ def starten():
           reverse=True,
       )
       print(" | ".join(
-          f"{route[0]}: {gold(r['gewinn_stack'])}/Stack"
+          f"{route['titel']}: {gold(r['gewinn_stack'])}/Stack"
           f" ({zahl(r['marge'], 1)} %)"
           for route, r in ergebnisse
       ))
@@ -703,7 +749,7 @@ def starten():
         embeds.append(baue_statistik_embed(HINTERGRUND["statistik"],
                                            bool(grafik)))
       embeds.append(baue_herstellung_embed(preise))
-      embeds += [baue_embed(route, r, stand) for route, r in ergebnisse
+      embeds += [baue_embed(route, r, preise) for route, r in ergebnisse
                  if r["lohnt"]]
       nachricht_id = aktualisiere_discord(embeds, nachricht_id, grafik)
 
@@ -724,5 +770,7 @@ if __name__ == "__main__":
     zeige_statistik()
   elif "--herstellung" in sys.argv:
     zeige_herstellung()
+  elif "--angebote" in sys.argv:
+    zeige_angebote()
   else:
     starten()

@@ -18,14 +18,13 @@ import statistics as st
 import time
 import urllib.parse
 
-import requests
+import statistik
 
 # --- KONFIGURATION ---
 SUCH_URL = "https://kamadan.gwtoolbox.com/s/{begriff}"
 MARKT_TAGE = 60  # nur Chat-Nachrichten der letzten X Tage
 MARKT_SEITEN = 4  # max. Seiten à 25 Nachrichten pro Item
 MIN_ANGEBOTE = 3  # weniger Preise gefunden -> Festpreis
-ANFRAGE_PAUSE = 8  # Sekunden zwischen Anfragen
 KIT_PRO_SALVAGE = 4  # Gold pro Salvage-Vorgang (Salvage Kit: 100g / 25)
 SKILLPUNKT_WERT = 0  # Gold, die ein Skillpunkt "kostet" (0 = nicht anrechnen)
 
@@ -80,8 +79,6 @@ FESTPREISE = {
 STACK = 250
 # ---------------------
 
-_letzte_anfrage = 0.0
-
 # ---------------------------------------------------------------- Kosten
 
 
@@ -89,11 +86,14 @@ def material_quelle(name, preise, materialien, routen):
   """Günstigster Preis pro Stück für ein Material: (gold, quelle)."""
   buy, einheit = preise[name]["buy"], materialien[name][1]
   bester = (buy / einheit, "Händler")
-  for titel, ein, aus, faktor in routen:
-    if aus != name:
+  for route in routen:
+    # nur Salvage-Routen: 1 Material rein, 1 raus, keine Handwerker-Gebühr
+    if (list(route["aus"]) != [name] or len(route["ein"]) != 1
+        or route.get("gold")):
       continue
+    (ein, menge_ein), = route["ein"].items()
     ek = preise[ein]["buy"] / materialien[ein][1]
-    pro_stueck = (ek + KIT_PRO_SALVAGE) / (10 / faktor)
+    pro_stueck = (ek + KIT_PRO_SALVAGE) * menge_ein / route["aus"][name]
     if pro_stueck < bester[0]:
       bester = (pro_stueck, f"Salvage aus {ein}")
   return bester
@@ -122,17 +122,10 @@ def skillpunkte(produkt):
 # ---------------------------------------------------------------- Chat
 
 def _hole_seite(begriff, vor=None):
-  global _letzte_anfrage
-  pause = _letzte_anfrage + ANFRAGE_PAUSE - time.time()
-  if pause > 0:
-    time.sleep(pause)
-  _letzte_anfrage = time.time()
   url = SUCH_URL.format(begriff=urllib.parse.quote(begriff))
   if vor:
     url += f"/0/{vor}"
-  antwort = requests.get(url, headers={"User-Agent": "gw-notify"}, timeout=30)
-  antwort.raise_for_status()
-  return antwort.json().get("results", [])
+  return statistik.hole(url, timeout=30).get("results", [])
 
 
 def hole_nachrichten(begriff):

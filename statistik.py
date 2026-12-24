@@ -16,6 +16,7 @@ import json
 import math
 import os
 import statistics as st
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -36,6 +37,7 @@ MUSTER_SCHWELLE = 0.03  # unter 3 % Unterschied gilt als "kein deutliches Muster
 
 WOCHENTAGE = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
 _letzte_anfrage = 0.0
+_sperre = threading.Lock()  # mehrere Threads teilen sich das API-Limit
 
 
 def _zone():
@@ -47,12 +49,25 @@ def _zone():
   return timezone.utc
 
 
-def _warte():
+def hole(url, timeout=60):
+  """GET an die Kamadan-API mit Pause; wartet bei 429 und versucht es neu.
+
+  Auch herstellung.py und angebote.py fragen hierüber ab.
+  """
   global _letzte_anfrage
-  pause = _letzte_anfrage + ANFRAGE_PAUSE - time.time()
-  if pause > 0:
-    time.sleep(pause)
-  _letzte_anfrage = time.time()
+  for versuch in range(4):
+    with _sperre:
+      pause = _letzte_anfrage + ANFRAGE_PAUSE - time.time()
+      if pause > 0:
+        time.sleep(pause)
+      _letzte_anfrage = time.time()
+    antwort = requests.get(url, headers={"User-Agent": "gw-notify"},
+                           timeout=timeout)
+    if antwort.status_code != 429 or versuch == 3:
+      break
+    time.sleep(30)
+  antwort.raise_for_status()
+  return antwort.json()
 
 
 # ---------------------------------------------------------------- Historie
@@ -74,13 +89,7 @@ def lade_historie(key, ordner):
 
   von = max((t for t, _ in punkte), default=1262304000) - 3600
   bis = int(time.time())
-  _warte()
-  antwort = requests.get(
-      HISTORIE_URL.format(key=key, von=von, bis=bis),
-      headers={"User-Agent": "gw-notify"}, timeout=60,
-  )
-  antwort.raise_for_status()
-  daten = antwort.json()
+  daten = hole(HISTORIE_URL.format(key=key, von=von, bis=bis))
   if isinstance(daten, dict):  # z. B. {"error": "Rate limit exceeded"}
     raise ValueError(daten.get("message") or daten.get("error") or daten)
   for x in daten:
@@ -248,8 +257,11 @@ def _stundenwerte(reihe):
   return {t // 3600 * 3600: p for t, p in reihe}
 
 
-def routen_verlauf(hist_ein, hist_aus, einheit_ein, einheit_aus, faktor, stack):
-  """Gewinn pro Stack für jede Stunde: [(t, gewinn), ...]."""
+def routen_verlauf(hist_ein, hist_aus, einheit_ein, einheit_aus, ertrag,
+                   stack):
+  """Gewinn pro Stack für jede Stunde: [(t, gewinn), ...].
+
+  ertrag = Stück Verkaufsmaterial pro Stück Einkaufsmaterial."""
   ek = _stundenwerte(hist_ein["buy"])
   vk = _stundenwerte(hist_aus["sell"])
   if not ek or not vk:
@@ -261,7 +273,7 @@ def routen_verlauf(hist_ein, hist_aus, einheit_ein, einheit_aus, faktor, stack):
     if e is None or v is None:
       continue
     kosten = e / einheit_ein * stack
-    erloes = stack * 10 / faktor * v / einheit_aus
+    erloes = stack * ertrag * v / einheit_aus
     verlauf.append((t, erloes - kosten))
   return verlauf
 

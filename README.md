@@ -1,11 +1,19 @@
 # GW Trade – Salvage-Gewinn-Alert
 
-Ein kleines Python-Script, das regelmäßig die Händlerpreise in Kamadan (Guild Wars) abfragt und in einem Discord-Kanal anzeigt, ob sich Salvagen lohnt. Standardmäßig sind zwei Routen eingetragen:
+Ein kleines Python-Script, das regelmäßig die Händlerpreise in Kamadan (Guild Wars) abfragt und in einem Discord-Kanal anzeigt, ob sich Salvagen lohnt. Standardmäßig sind fünf Routen eingetragen.
 
-- **Leinen → Fasern:** Einkaufspreis *Bolt of Linen* × 2,8571 ist kleiner als der Verkaufspreis von *Plant Fiber* (10er-Stack)
-- **Stahl → Eisen:** Einkaufspreis *Steel Ingot* × 2,22 ist kleiner als der Verkaufspreis von *Iron Ingot* (10er-Stack)
+Salvagen (Ausbeute laut Guild Wars Wiki, Mittelwert):
 
-In Discord gibt es **genau eine Nachricht**, die bei jeder Prüfung bearbeitet wird. Es stapeln sich also keine Nachrichten. Sie enthält:
+- **Leinen → Fasern:** 1 *Bolt of Linen* ergibt 3,5 *Plant Fiber*
+- **Stahl → Eisen:** 1 *Steel Ingot* ergibt 4,5 *Iron Ingot*
+- **Lederquadrat → Gerbfellquadrat:** 1 *Leather Square* ergibt 7 *Tanned Hide Square*
+
+Herstellen beim Handwerker (Artisan):
+
+- **Damastballen:** 5 *Plant Fiber* + 5 *Pile of Glittering Dust* + 200g
+- **Deldrimor-Stahl:** 10 *Iron Ingot* + 1 *Lump of Charcoal* + 5 *Pile of Glittering Dust* + 200g
+
+In Discord gibt es **zwei Nachrichten**, die laufend bearbeitet werden: die Übersicht und die [Angebote über 10 Ektos](#angebote-über-10-ektos). Es stapeln sich also keine Nachrichten. Die Übersicht enthält:
 
 - **Guild Wars heute:** die aktuellen Dailies mit Wiki-Links: Zaishen Mission (mit geschätzter Spielzeit), Bounty, Vanquish und Combat, Wanted by the Shining Blade, Vanguard Quest, Nicholas Sandford, Nicholas the Traveler und der Weekly Bonus. Dazu ein Countdown bis zum nächsten Reset. Die Dailies wechseln um 16:00 UTC, das ist 17 Uhr deutscher Winterzeit.
 - eine Übersicht aller Routen: lohnt sich ja oder nein, Gewinn pro Stack, Marge, Einkaufspreis, bis zu dem es sich lohnt. Darunter stehen immer Einkaufs- und Verkaufspreis (EK/VK) jedes Routen-Materials, auch wenn sich gerade nichts lohnt. Dazu der Ekto-Preis: Händler-EK/VK und der Spielerpreis aus dem Kamadan-Chat (Median der WTS- und WTB-Angebote, z. B. „6e/100k“, „18k ea“).
@@ -14,9 +22,23 @@ In Discord gibt es **genau eine Nachricht**, die bei jeder Prüfung bearbeitet w
 - **Herstellung:** was die Crafter-Waren kosten (Conset, Armor of Salvation, Grail of Might, Essence of Celerity, Powerstone of Courage, Scroll of Resurrection, Star of Transference, Perfect Salvage Kit). Die Rangliste ist nach Gewinn pro Skillpunkt sortiert. Material wird zum Händler-EK gerechnet oder per Salvage, wenn das billiger ist: Eisen aus Stahl ergibt ca. 4,5 Eisen pro Stahl, plus 4g Salvage-Kit pro Vorgang. Den Verkaufspreis liest das Script aus dem Kamadan-Handelschat (Median der WTS-Angebote der letzten 60 Tage). Findet es zu wenige Angebote, nimmt es einen Festpreis.
 - für jede Route, die sich gerade lohnt, die Details: Einkauf, Ertrag, Erlös und Gewinn pro Stack (250 Stück) und eine Hochrechnung auf mehrere Stacks
 
+Discord erlaubt höchstens 6000 Zeichen pro Nachricht. Wird es zu lang, fallen die Details der lohnenden Routen weg. Die Übersicht bleibt immer stehen.
+
+### Angebote über 10 Ektos
+
+Die zweite Nachricht listet alles aus dem Kamadan-Handelschat, was **pro Stück mehr als 10 Ektos** kosten soll, das Teuerste zuerst: Waffen und Schilde, dann andere Items. Jede Zeile zeigt Preis, Item, Spieler und das Alter der Nachricht. „+1“ hinter dem Namen heißt: Ein weiterer Spieler bietet dasselbe zum gleichen Preis an.
+
+- Armbraces werden mit dem aktuellen Kurs aus dem Chat umgerechnet, er steht oben in der Nachricht.
+- Stapelware (Corn, Cupcakes, Lockpicks …), Runs und Missionen fehlen absichtlich. Die Liste dafür steht in `angebote.py` unter `AUSSCHLUSS`.
+- Angebote ohne Preis („pm offer“) erscheinen nicht.
+- Passt nicht alles in die Nachricht, steht am Ende, wie viele günstigere Angebote fehlen.
+- Einstellungen in der `.env`: `ANGEBOT_MIN_EKTOS` (Standard 10), `ANGEBOT_STUNDEN` (wie weit zurück, Standard 6) und `ANGEBOT_INTERVALL` (Sekunden, Standard 120).
+
+Nach dem ersten Start dauert es ein paar Minuten, bis die Nachricht erscheint.
+
 Beträge ab 1000 Gold stehen in Platin (1p = 1000g).
 
-Weil die Nachricht nur bearbeitet wird, schickt Discord dabei **keine Benachrichtigung**. Am besten pinnst du die Nachricht im Kanal an.
+Weil die Nachricht nur bearbeitet wird, schickt Discord dabei **keine Benachrichtigung**. Am besten pinnst du die Nachrichten im Kanal an.
 
 Das Script läuft in einem Docker-Container. Der Projektordner mit `script.py` und `daily.py` wird nur eingebunden (gemountet) und nicht ins Image kopiert. Wenn du die Dateien änderst, reicht ein Neustart des Containers, ein Neubau ist nicht nötig.
 
@@ -147,15 +169,15 @@ Diese Variante braucht keinen eigenen Image-Build. Sie nutzt das offizielle Pyth
 
 In `script.py` stehen oben die Einstellungen:
 
-- `ROUTEN`: die überwachten Umwandlungen. Jede Zeile ist eine Route:
+- `ROUTEN`: die überwachten Umwandlungen. Jeder Eintrag ist eine Route:
   ```python
-  ROUTEN = [
-      # (Titel,             ein,             aus,           Faktor)
-      ("Leinen → Fasern", "Bolt of Linen", "Plant Fiber", 2.8571),
-      ("Stahl → Eisen", "Steel Ingot", "Iron Ingot", 2.22),
-  ]
+  {"titel": "Leinen → Fasern", "statistik": True,
+   "ein": {"Bolt of Linen": 1}, "aus": {"Plant Fiber": 3.5}},
+  {"titel": "Fasern + Glitzerstaub → Damastballen", "gold": 200,
+   "ein": {"Plant Fiber": 5, "Pile of Glittering Dust": 5},
+   "aus": {"Bolt of Damask": 1}},
   ```
-  Der **Faktor** gibt an, wie viele Stück von `ein` man für 10 Stück von `aus` braucht. Für die Namen kannst du jedes Material aus `MATERIALIEN` nehmen, das sind alle 36 Materialien beim Händler in Kamadan. Ein Tippfehler im Namen fällt beim Start auf.
+  `ein` und `aus` sind Stück pro Vorgang, `gold` ist die Gebühr beim Handwerker. Mit mehreren Materialien in `ein` darf in `aus` nur eins stehen. `statistik` zeigt die Route in Langzeit-Statistik und Grafik, dafür braucht sie genau ein Material auf jeder Seite. Für die Namen kannst du jedes Material aus `MATERIALIEN` nehmen, das sind alle 36 Materialien beim Händler in Kamadan. Ein Tippfehler im Namen fällt beim Start auf.
 - `STACK`: Stück pro Stack (250)
 - `HOCHRECHNUNG_STACKS`: für wie viele Stacks der Gewinn hochgerechnet wird (Standard: 1, 5, 10)
 - `API_URL`: die Adresse, von der die Preise kommen
@@ -193,9 +215,12 @@ docker compose run --rm gw-trade python /app/script.py --statistik
 
 # Herstellungskosten (u. a. 1x Conset) und Gewinn je Crafter-Ware
 docker compose run --rm gw-trade python /app/script.py --herstellung
+
+# Chat-Angebote über 10 Ektos
+docker compose run --rm gw-trade python /app/script.py --angebote
 ```
 
-Ohne Docker geht auch direkt `python script.py --preise` (bzw. `--routen`, `--statistik`, `--herstellung`).
+Ohne Docker geht auch direkt `python script.py --preise` (bzw. `--routen`, `--statistik`, `--herstellung`, `--angebote`).
 
 ---
 
@@ -203,7 +228,7 @@ Ohne Docker geht auch direkt `python script.py --preise` (bzw. `--routen`, `--st
 
 - **`Fehler: ...` im Log:** Die Preis-API war nicht erreichbar oder hat etwas Unerwartetes geliefert. Das Script versucht es beim nächsten Intervall automatisch erneut. Bleibt der Fehler, prüf `API_URL`.
 - **Keine Discord-Nachricht:** Prüf, ob die Webhook-URL in `.env` stimmt. Danach `docker compose up -d` ausführen.
-- **Neue Nachricht statt der alten gewünscht:** Lösch die alte Nachricht einfach in Discord. Das Script merkt das und legt beim nächsten Durchlauf eine neue an. Die ID der aktuellen Nachricht steht in `data/discord_message_id`.
+- **Neue Nachricht statt der alten gewünscht:** Lösch die alte Nachricht einfach in Discord. Das Script merkt das und legt beim nächsten Durchlauf eine neue an. Die IDs stehen in `data/discord_message_id` und `data/discord_angebote_id`.
 - **`ModuleNotFoundError: No module named 'daily'` oder „daily.py nicht gefunden“:** Der Container läuft noch mit alten Einstellungen. Führ `git pull` und danach `docker compose up -d` aus. `restart` reicht nach Änderungen an der Compose-Datei nicht. Prüf außerdem mit `ls -la daily.py`, ob `daily.py` eine Datei ist und kein leerer Ordner. Einen leeren Ordner hat Docker angelegt, als die Datei noch fehlte: einfach löschen und `git pull` wiederholen.
 - **Keine Grafik in der Statistik:** `matplotlib` fehlt. Mit `docker compose up -d --build` neu bauen, in Arcane die aktuelle `arcane-compose.yml` übernehmen und neu deployen.
 - **Marktpreis wirkt falsch:** Die Chatpreise sind Freitext. Das Script erkennt die meisten Formate („40 Essences 15e“, „x2 for 2k“, „20=7e“, „1e/ea“). Preise in Armbraces („2a“) und Bündelpreise („all for 10e“) lässt es aus. Bei wenigen Angeboten ist der Median grob. Trag dann einen Festpreis in `FESTPREISE` ein und setz `MIN_ANGEBOTE` hoch.
