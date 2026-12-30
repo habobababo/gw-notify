@@ -670,8 +670,9 @@ def angebote_schleife():
     try:
       daten = angebote.aktualisiere(DATEN_ORDNER, daten)
       preise, _ = hole_kamadan_preise()
-      embeds = angebote.baue_embeds(daten, ecto_preis(preise))
-      nachricht_id = aktualisiere_discord(embeds, nachricht_id,
+      embeds, bilder = angebote.baue_embeds(daten, ecto_preis(preise),
+                                            DATEN_ORDNER)
+      nachricht_id = aktualisiere_discord(embeds, nachricht_id, bilder,
                                           datei=ANGEBOT_ID_DATEI)
     except Exception as e:
       print(f"Angebote-Fehler: {e}")

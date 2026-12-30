@@ -12,7 +12,10 @@ import re
 import statistics as st
 import time
 
+import bild
 import herstellung
+import statistik
+import waffen
 
 # --- KONFIGURATION ---
 MIN_EKTOS = float(os.environ.get("ANGEBOT_MIN_EKTOS", "10"))
@@ -236,36 +239,77 @@ def _sauber(text):
 def zeile(x):
   """`  60e` Item · Spieler 15:46 – der Preis steht in fester Breite."""
   item = x["item"] if len(x["item"]) <= 45 else x["item"][:44].rstrip() + "…"
-  preis = f"{_zahl(x['betrag'])}{x['einheit']}"
   weitere = f" +{x['weitere']}" if x.get("weitere") else ""
-  return (f"`{preis:>5}` **{_sauber(item)}** · {_sauber(x['spieler'])}{weitere}"
+  return (f"`{_preis(x):>5}` **{_sauber(item)}** · {_sauber(x['spieler'])}{weitere}"
           f" <t:{x['zeit']}:t>")
 
 
-def baue_embeds(daten, ecto_gold):
-  """Embeds für den eigenen Angebots-Beitrag."""
+def _preis(x):
+  return f"{_zahl(x['betrag'])}{x['einheit']}"
+
+
+def _textliste(xs):
+  zeilen, laenge = [], 0
+  for x in xs[:MAX_ZEILEN]:
+    z = zeile(x)
+    if laenge + len(z) + 1 > MAX_ZEICHEN:
+      break
+    zeilen.append(z)
+    laenge += len(z) + 1
+  if len(zeilen) < len(xs):
+    zeilen.append(f"-# … und {len(xs) - len(zeilen)} günstigere")
+  return "\n".join(zeilen)
+
+
+def _waffen_embeds(xs, ordner, bilder):
+  """Waffen als Bild mit Icons; die Spielernamen zusätzlich als Text, damit
+  man sie kopieren kann."""
+  farbe, titel = 0x9B59B6, f"⚔️ Waffen & Schilde ({len(xs)})"
+  gezeigt = xs[:min(MAX_ZEILEN, 5 * bild.ANGEBOTE_JE_BILD)]
+  pngs = bild.angebote([{
+      "nr": i, "datei": waffen.bild_datei(x["item"], ordner),
+      "preis": _preis(x), "item": x["item"],
+      "spieler": x["spieler"]
+                 + (f"  +{x['weitere']}" if x.get("weitere") else ""),
+      "zeit": statistik.uhrzeit(x["zeit"]),
+  } for i, x in enumerate(gezeigt, 1)])
+  if not pngs:
+    return [{"title": titel, "description": _textliste(xs), "color": farbe}]
+  embeds = []
+  for i, png in enumerate(pngs):
+    start = i * bild.ANGEBOTE_JE_BILD
+    teil = gezeigt[start:start + bild.ANGEBOTE_JE_BILD]
+    datei = f"waffen{i + 1}.png"
+    bilder[datei] = png
+    embeds.append({
+        "color": farbe, "image": {"url": f"attachment://{datei}"},
+        "description": "-# " + " · ".join(
+            f"{n} {_sauber(x['spieler'])}"
+            for n, x in enumerate(teil, start + 1)),
+    })
+  embeds[0]["title"] = titel
+  if len(gezeigt) < len(xs):
+    embeds[-1]["footer"] = {
+        "text": f"… und {len(xs) - len(gezeigt)} günstigere"}
+  return embeds
+
+
+def baue_embeds(daten, ecto_gold, ordner):
+  """(Embeds, {dateiname: png}) für den eigenen Angebots-Beitrag."""
   liste, kurs = teure_angebote(daten["nachrichten"], ecto_gold)
   kopf = (f"Kamadan-Chat, letzte {_zahl(ANGEBOT_STUNDEN)} h"
           f" · 1 Armbrace ≈ {_zahl(kurs)}e"
           f" · <t:{int(daten['stand'])}:R>")
   embeds = [{"title": f"💎 Angebote über {_zahl(MIN_EKTOS)} Ektos",
              "description": kopf, "color": 0x9B59B6}]
-  gruppen = [("⚔️ Waffen & Schilde", [x for x in liste if x["waffe"]]),
-             ("📦 Andere Items", [x for x in liste if not x["waffe"]])]
-  for titel, xs in gruppen:
-    if not xs:
-      continue
-    zeilen, laenge = [], 0
-    for x in xs[:MAX_ZEILEN]:
-      z = zeile(x)
-      if laenge + len(z) + 1 > MAX_ZEICHEN:
-        break
-      zeilen.append(z)
-      laenge += len(z) + 1
-    if len(zeilen) < len(xs):
-      zeilen.append(f"-# … und {len(xs) - len(zeilen)} günstigere")
-    embeds.append({"title": f"{titel} ({len(xs)})",
-                   "description": "\n".join(zeilen), "color": 0x9B59B6})
+  bilder = {}
+  waffenliste = [x for x in liste if x["waffe"]]
+  andere = [x for x in liste if not x["waffe"]]
+  if waffenliste:
+    embeds += _waffen_embeds(waffenliste, ordner, bilder)
+  if andere:
+    embeds.append({"title": f"📦 Andere Items ({len(andere)})",
+                   "description": _textliste(andere), "color": 0x9B59B6})
   if not liste:
     embeds[0]["description"] += "\n\nGerade keine passenden Angebote."
-  return embeds
+  return embeds, bilder

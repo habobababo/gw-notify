@@ -31,6 +31,7 @@ Die Bilder zeichnet `bild.py`, die Icons liegen in `icons/` (Dateiname = Model-I
 
 Die zweite Nachricht listet alles aus dem Kamadan-Handelschat, was **pro Stück mehr als 10 Ektos** kosten soll, das Teuerste zuerst: Waffen und Schilde, dann andere Items. Jede Zeile zeigt Preis, Item, Spieler und die Uhrzeit der Nachricht. „+1“ hinter dem Namen heißt: Ein weiterer Spieler bietet dasselbe zum gleichen Preis an.
 
+- Waffen und Schilde stehen als Bild mit Icon da. `waffen.py` erkennt den Skin am Namen, auch Abkürzungen (BDS, DSR, VS, CC, Froggy …) und Tippfehler; neue Abkürzungen kommen in `ABKUERZUNG`. Ist nur die Waffenart klar, erscheint ein allgemeines Bild. Die Icons lädt der Bot bei Bedarf aus dem GitHub-Projekt [GW-Market](https://github.com/Eta92/GW-Market) und behält sie in `data/waffen/`. Die Spielernamen stehen zusätzlich als Text darüber, zum Kopieren.
 - Armbraces werden mit dem aktuellen Kurs aus dem Chat umgerechnet, er steht oben in der Nachricht.
 - Stapelware (Corn, Cupcakes, Lockpicks …), Runs und Missionen fehlen absichtlich. Die Liste dafür steht in `angebote.py` unter `AUSSCHLUSS`.
 - Angebote ohne Preis („pm offer“) erscheinen nicht.

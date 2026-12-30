@@ -270,3 +270,39 @@ def gewinn(routen):
     d.text((BREITE - 18, y + 92), z["anteil"], GRAU, _schrift(23), "rm")
 
   return _seiten(routen, zeichne)
+
+
+ANGEBOTE_JE_BILD = 8
+
+
+def angebote(zeilen):
+  """Waffen-Angebote: Nummer, Icon, Preis, Item, Spieler, Uhrzeit.
+
+  zeilen: Dicts mit nr, datei (Icon oder None), preis, item, spieler, zeit.
+  """
+  if Image is None:
+    return []
+  hoch, bilder = 74, []
+  for i in range(0, len(zeilen), ANGEBOTE_JE_BILD):
+    teil = zeilen[i:i + ANGEBOTE_JE_BILD]
+    bild, d = _leinwand(hoch * len(teil))
+    for n, z in enumerate(teil):
+      y = n * hoch
+      d.rounded_rectangle((0, y, BREITE - 1, y + hoch - 5), 8, ZEILE)
+      d.text((26, y + 35), str(z["nr"]), GRAU, _schrift(22), "mm")
+      if z["datei"]:
+        try:
+          with Image.open(z["datei"]) as icon:
+            icon = icon.convert("RGBA").resize((64, 64), Image.LANCZOS)
+          bild.paste(icon, (52, y + 3), icon)
+        except OSError:
+          pass
+      d.text((226, y + 35), z["preis"], GELB, _schrift(30, True), "rm")
+      item, schrift = z["item"], _schrift(26, True)
+      while d.textlength(item, schrift) > BREITE - 246 - 14:
+        item = item.rstrip("…")[:-1].rstrip() + "…"
+      d.text((246, y + 21), item, TEXT, schrift, "lm")
+      d.text((246, y + 51), z["spieler"], GRAU, _schrift(22), "lm")
+      d.text((BREITE - 14, y + 51), z["zeit"], GRAU, _schrift(22), "rm")
+    bilder.append(_png(bild))
+  return bilder

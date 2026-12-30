@@ -312,6 +312,10 @@ def tageswerte(reihe):
 
 # ---------------------------------------------------------------- Texte
 
+def uhrzeit(ts):
+  return datetime.fromtimestamp(ts, _zone()).strftime("%H:%M")
+
+
 def zeitfenster(von, bis):
   return f"{von}–{bis} Uhr"
 
