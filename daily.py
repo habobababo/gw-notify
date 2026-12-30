@@ -650,33 +650,29 @@ def baue_embed(jetzt=None):
   pve, _ = aktuell("weekly_pve", jetzt)
   pvp, _ = aktuell("weekly_pvp", jetzt)
 
+  dauer = (f" · {MISSION_DAUER[mission]} min" if mission in MISSION_DAUER
+           else "")
   return {
       "title": "📅 Guild Wars heute",
       "url": WIKI + "Daily_activities",
-      "description": (
-          f"Nächster Daily-Reset <t:{reset}:R> · "
-          f"Weekly-Reset <t:{weekly_reset}:R>"
-      ),
       "color": 0x3498DB,
       "fields": [
-          feld("⚔️ Zaishen Mission", wiki_link(mission) + (
-              f"\n⏱️ ca. {MISSION_DAUER[mission]} Min."
-              if mission in MISSION_DAUER else "")),
-          feld("💀 Zaishen Bounty", wiki_link(bounty)),
-          feld("🗺️ Zaishen Vanquish", wiki_link(vanquish)),
-          feld("🏟️ Zaishen Combat", wiki_link(combat)),
-          feld("🎯 Wanted by the Shining Blade", wiki_link(wanted)),
-          feld("🛡️ Vanguard Quest", wiki_link(vanguard)),
-          feld("🌱 Nicholas Sandford", wiki_link(sandford)),
-          feld(
-              "🎁 Nicholas the Traveler",
-              f"{anzahl}× {wiki_link(item)} in {wiki_link(gebiet)}",
-          ),
-          feld(
-              "⭐ Weekly Bonus",
-              f"PvE: {wiki_link(pve, 'Weekly bonuses')}\n"
+          feld("⚔️ Zaishen", "\n".join((
+              f"Mission: {wiki_link(mission)}{dauer}",
+              f"Bounty: {wiki_link(bounty)}",
+              f"Vanquish: {wiki_link(vanquish)}",
+              f"Combat: {wiki_link(combat)}"))),
+          feld("🎯 Täglich", "\n".join((
+              f"Wanted: {wiki_link(wanted)}",
+              f"Vanguard: {wiki_link(vanguard)}",
+              f"Sandford: {wiki_link(sandford)}",
+              f"Neu <t:{reset}:R>"))),
+          feld("🎁 Diese Woche", "\n".join((
+              f"Nicholas: {anzahl}× {wiki_link(item)}",
+              f"in {wiki_link(gebiet)}",
+              f"PvE: {wiki_link(pve, 'Weekly bonuses')}",
               f"PvP: {wiki_link(pvp, 'Weekly bonuses')}",
-          ),
+              f"Neu <t:{weekly_reset}:R>"))),
       ],
   }
 

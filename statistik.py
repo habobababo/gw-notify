@@ -11,7 +11,6 @@ Das ist ein statistisches Muster, keine Garantie.
 """
 
 import bisect
-import io
 import json
 import math
 import os
@@ -109,6 +108,20 @@ def lade_historie(key, ordner):
 
 
 # ---------------------------------------------------------------- Kennzahlen
+
+def bloecke(reihe, jetzt, tage=2, anzahl=14):
+  """Schnitt je Block von `tage` Tagen, der letzte endet heute:
+  [(erster Tag, preis), ...]."""
+  zone = _zone()
+  heute = datetime.fromtimestamp(jetzt, zone).date()
+  gruppen = {}
+  for t, p in reihe:
+    alter = (heute - datetime.fromtimestamp(t, zone).date()).days
+    if 0 <= alter < tage * anzahl:
+      gruppen.setdefault(alter // tage, []).append(p)
+  return [(heute - timedelta(days=(b + 1) * tage - 1), st.mean(gruppen[b]))
+          for b in sorted(gruppen, reverse=True)]
+
 
 def _seit(reihe, tage, jetzt):
   grenze = jetzt - tage * 86400
@@ -289,70 +302,12 @@ def routen_kennzahlen(verlauf, jetzt):
   }
 
 
-# ---------------------------------------------------------------- Grafik
-
-def _tageswerte(reihe):
+def tageswerte(reihe):
+  """Median je Tag, der älteste zuerst."""
   tage = {}
   for t, p in reihe:
     tage.setdefault(t // 86400, []).append(p)
-  return [(datetime.fromtimestamp(d * 86400 + 43200, timezone.utc),
-           st.median(v)) for d, v in sorted(tage.items())]
-
-
-def zeichne(spalten, gold_format):
-  """PNG mit Preisverlauf. spalten = [(titel, [(name, einheit, hist), ...],
-  routen_verlauf), ...]. Liefert bytes oder None ohne matplotlib."""
-  try:
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    from matplotlib.ticker import FuncFormatter
-  except ImportError:
-    return None
-
-  zeilen = max(len(mats) for _, mats, _ in spalten) + 1
-  fig, achsen = plt.subplots(
-      zeilen, len(spalten), figsize=(6 * len(spalten), 2.6 * zeilen),
-      squeeze=False, sharex=True,
-  )
-  hintergrund, text = "#2b2d31", "#dbdee1"
-  fig.patch.set_facecolor(hintergrund)
-  fmt = FuncFormatter(lambda y, _: gold_format(y))
-
-  for s, (titel, mats, verlauf) in enumerate(spalten):
-    for z in range(zeilen):
-      ax = achsen[z][s]
-      ax.set_facecolor(hintergrund)
-      ax.tick_params(colors=text, labelsize=8)
-      for kante in ax.spines.values():
-        kante.set_color("#4e5058")
-      ax.grid(alpha=0.15)
-      ax.yaxis.set_major_formatter(fmt)
-    for z, (name, einheit, hist) in enumerate(mats):
-      ax = achsen[z][s]
-      for seite, farbe, label in (("buy", "#f0b232", "EK (kaufen)"),
-                                  ("sell", "#23a55a", "VK (verkaufen)")):
-        tage = _tageswerte(hist[seite])
-        ax.plot([d for d, _ in tage], [p for _, p in tage],
-                color=farbe, lw=1.3, label=label)
-      pro = "Stück" if einheit == 1 else f"{einheit} Stück"
-      ax.set_title(f"{name} (pro {pro})", color=text, fontsize=10)
-      ax.legend(fontsize=7, facecolor=hintergrund, labelcolor=text,
-                edgecolor="#4e5058", loc="upper left")
-    ax = achsen[-1][s]
-    tage = _tageswerte(verlauf)
-    ax.bar([d for d, _ in tage], [g for _, g in tage], width=1.0,
-           color=["#23a55a" if g > 0 else "#da373c" for _, g in tage])
-    ax.axhline(0, color=text, lw=0.6)
-    ax.set_title(f"{titel}: Gewinn pro Stack (Tagesmedian)",
-                 color=text, fontsize=10)
-
-  fig.autofmt_xdate()
-  fig.tight_layout()
-  puffer = io.BytesIO()
-  fig.savefig(puffer, format="png", dpi=90, facecolor=hintergrund)
-  plt.close(fig)
-  return puffer.getvalue()
+  return [st.median(v) for _, v in sorted(tage.items())]
 
 
 # ---------------------------------------------------------------- Texte

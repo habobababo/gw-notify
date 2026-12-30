@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import re
@@ -8,6 +9,7 @@ from datetime import datetime, timezone
 import requests
 
 import angebote
+import bild
 import herstellung
 import statistik
 
@@ -24,7 +26,6 @@ DISCORD_WEBHOOK_URL = os.environ.get(
 API_URL = "https://kamadan.gwtoolbox.com/trader_quotes"
 
 STACK = 250  # Stück pro Stack
-HOCHRECHNUNG_STACKS = [1, 5, 10]  # Gewinn für so viele Stacks hochrechnen
 
 PRUEF_INTERVALL = int(os.environ.get("PRUEF_INTERVALL", "60"))  # Sekunden
 
@@ -47,6 +48,10 @@ MARKT_INTERVALL = int(os.environ.get("MARKT_INTERVALL", "21600"))
 ANGEBOT_INTERVALL = int(os.environ.get("ANGEBOT_INTERVALL", "120"))
 ANGEBOT_ID_DATEI = os.path.join(DATEN_ORDNER, "discord_angebote_id")
 GRAFIK_NAME = "statistik.png"
+ROUTEN_BILD = "routen.png"
+HERSTELLUNG_BILD = "herstellung.png"
+# Unveränderte Nachrichten nur so oft neu senden (Sekunden)
+AUFFRISCHEN = 600
 # ---------------------
 
 # Alle Materialien beim Händler in Kamadan: Name -> (Model-ID, Preiseinheit).
@@ -218,6 +223,8 @@ def berechne(route, preise):
       "grenze": grenze,
       "grenze_aktuell": aktuell,
       "grenze_name": name,
+      "grenze_kurz": f"{'≤' if seite == 'EK' else '≥'} {gold(grenze)}"
+                     f" {seite}",
       "grenze_text": f"lohnt {'bis' if seite == 'EK' else 'ab'}"
                      f" {gold(grenze)} {seite} (aktuell {gold(aktuell)})",
       "lohnt": gewinn_stack > 0,
@@ -230,50 +237,70 @@ def quellen_text(r):
                    if quelle != "Händler")
 
 
-def baue_embed(route, r, preise):
-  """Detail-Embed einer Route, die sich gerade lohnt."""
-  einkauf = []
-  for n, m in route["ein"].items():
-    preis, quelle = r["quellen"][n]
-    einkauf.append(f"{zahl(m * STACK)}× {n}: **{gold(m * STACK * preis)}**"
-                   + (f" ({quelle})" if quelle != "Händler" else ""))
-  verkauf = [f"{zahl(m * STACK)}× {n}:"
-             f" **{gold(m * STACK * preise[n]['sell'] / einheit(n))}**"
-             for n, m in route["aus"].items()]
-  if r["gebuehr_stack"]:
-    einkauf.append(f"Handwerker: **{gold(r['gebuehr_stack'])}**")
-  if len(einkauf) > 1:
-    einkauf.append(f"Zusammen: **{gold(r['kosten_stack'])}**")
-  hochrechnung = "\n".join(
-      f"{n} Stack{'s' if n > 1 else ''}: **+{gold(r['gewinn_stack'] * n)}**"
-      for n in HOCHRECHNUNG_STACKS
-  )
-  return {
-      "title": f"💰 {route['titel']} lohnt sich!",
-      "color": 0x2ECC71,
-      "fields": [
-          {"name": "📥 Einkauf", "value": "\n".join(einkauf), "inline": True},
-          {"name": "📤 Verkauf",
-           "value": "\n".join(verkauf), "inline": True},
-          {
-              "name": "📈 Gewinn pro Stack",
-              "value": (
-                  f"**+{gold(r['gewinn_stack'])}**"
-                  f" ({zahl(r['marge'], 1)} % Marge)\n"
-                  f"{r['grenze_name']}: {r['grenze_text']}"
-              ),
-              "inline": False,
-          },
-          {"name": "🧮 Hochgerechnet", "value": hochrechnung,
-           "inline": False},
-      ],
-      "footer": {
-          "text": (
-              "Händlerpreise Kamadan · reine Salvage-Routen ohne Kit-Kosten, "
-              "Händlerpreise steigen beim Großeinkauf"
-          )
-      },
-  }
+def berechne_routen(preise):
+  """Alle Routen durchgerechnet, höchste Marge (%) zuerst."""
+  return sorted(((route, berechne(route, preise)) for route in ROUTEN),
+                key=lambda x: x[1]["marge"], reverse=True)
+
+
+def menge_text(menge):
+  return zahl(menge, 0 if menge == int(menge) else 1)
+
+
+def formel_text(posten, gebuehr=0, ziel=None):
+  """Formel als Text: "5 Gerbfell + 50g → 1 Leder".
+
+  posten: [(menge, name, quelle)], ziel: (menge, name).
+  """
+  teile = []
+  for menge, name, quelle in posten:
+    aus = bild.quelle_kurz(quelle)
+    teile.append(f"{menge_text(menge)} {bild.kurz(name)}"
+                 + (f" ({aus})" if aus else ""))
+  if gebuehr:
+    teile.append(gold(gebuehr))
+  text = " + ".join(teile)
+  return f"{text} → {menge_text(ziel[0])} {bild.kurz(ziel[1])}" if ziel \
+      else text
+
+
+def bild_formel(posten, gebuehr=0, ziel=None):
+  """Dieselbe Formel für bild.py, mit den Model-IDs der Icons."""
+  def eintrag(menge, name, quelle="Händler"):
+    return (menge_text(menge), name, MATERIALIEN[name][0],
+            bild.quelle_kurz(quelle))
+  return ([eintrag(*p) for p in posten], gold(gebuehr) if gebuehr else "",
+          eintrag(*ziel) if ziel else None)
+
+
+def routen_formel(route, r):
+  posten = [(m, n, r["quellen"][n][1]) for n, m in route["ein"].items()]
+  (name, menge), = route["aus"].items()
+  return posten, route.get("gold", 0), (menge, name)
+
+
+def vorzeichen(betrag):
+  return ("+" if betrag > 0 else "") + gold(betrag)
+
+
+def prozent_text(marge):
+  marge = round(marge) or 0  # kein "-0 %"
+  return ("+" if marge > 0 else "") + zahl(marge) + " %"
+
+
+def zeichne_routen(ergebnisse, preise):
+  """PNG der Routen-Übersicht oder None ohne Pillow."""
+  zeilen = [{
+      "gut": r["lohnt"],
+      "links": prozent_text(r["marge"]), "links_groesse": 36,
+      "links2": vorzeichen(r["gewinn_stack"]),
+      "formel": bild_formel(*routen_formel(route, r)),
+      "rechts": r["grenze_kurz"],
+      "rechts2": f"jetzt {gold(r['grenze_aktuell'])}",
+  } for route, r in ergebnisse]
+  return bild.routen(zeilen, [
+      (n, MATERIALIEN[n][0], einheit(n), gold(preise[n]["buy"]),
+       gold(preise[n]["sell"])) for n in routen_materialien(ROUTEN)])
 
 
 def statistik_routen():
@@ -292,62 +319,84 @@ def routen_materialien(routen):
 
 
 def preis_zeilen(preise):
-  """EK und VK jedes Routen-Materials, unabhängig davon, ob es sich lohnt."""
+  """EK und VK jedes Routen-Materials (nur ohne Bild)."""
   zeilen = []
   for name in routen_materialien(ROUTEN):
-    pro = "" if einheit(name) == 1 else f" ({einheit(name)}×)"
-    zeilen.append(
-        f"{name}{pro}: {gold(preise[name]['buy'])}"
-        f" · {gold(preise[name]['sell'])}"
-    )
+    pro = "" if einheit(name) == 1 else f" ×{einheit(name)}"
+    zeilen.append(f"{bild.kurz(name)}{pro}: {gold(preise[name]['buy'])}"
+                  f" / {gold(preise[name]['sell'])}")
   return zeilen
 
+
+def baue_uebersicht(ergebnisse, stand, preise, mit_bild):
+  """Embed mit allen Routen, als Bild oder ersatzweise als Text-Formeln."""
+  lohnend = sum(1 for _, r in ergebnisse if r["lohnt"])
+  embed = {
+      "title": "📊 Material-Routen",
+      "description": f"**{lohnend} von {len(ergebnisse)}** lohnen sich"
+                     f" · Preise <t:{int(stand.timestamp())}:R>",
+      "color": 0x2ECC71 if lohnend else 0x95A5A6,
+      "footer": {"text": "Gewinn pro Stack (250) · EK steigt beim Großeinkauf"
+                         " · Salvage ohne Kit"},
+  }
+  if mit_bild:
+    embed["image"] = {"url": f"attachment://{ROUTEN_BILD}"}
+  else:
+    embed["description"] += "\n\n" + "\n".join(
+        f"{'🟢' if r['lohnt'] else '🔴'} **{prozent_text(r['marge'])}**"
+        f" {formel_text(*routen_formel(route, r))}"
+        f" · **{vorzeichen(r['gewinn_stack'])}** · {r['grenze_kurz']}"
+        for route, r in ergebnisse
+    ) + "\n\n**EK / VK**\n" + "\n".join(preis_zeilen(preise))
+  return embed
+
+
+# ---------------------------------------------------------------- Ekto
 
 def ecto_zeilen(preise):
   """Ekto-Preis beim Händler und bei Spielern (Chat-Median)."""
   h = preise["Glob of Ectoplasm"]
   zeilen = [f"Händler: EK **{gold(h['buy'])}** · VK **{gold(h['sell'])}**"]
-  markt = HINTERGRUND["markt"] or {}
-  spieler = markt.get("ecto_spieler")
+  spieler = (HINTERGRUND["markt"] or {}).get("ecto_spieler")
   if spieler:
     teile = []
     for seite, wort in (("wts", "WTS"), ("wtb", "WTB")):
       wert, n = spieler.get(seite) or (None, 0)
       if wert:
         teile.append(f"{wort} **~{gold(wert)}** ({n}×)")
-    zeilen.append("Spieler (Chat, Median): "
-                  + (" · ".join(teile) or "keine Angebote gefunden"))
-  else:
-    zeilen.append("Spieler: Chatpreise noch nicht geladen")
+    if teile:
+      zeilen.append("Spieler: " + " · ".join(teile))
   return zeilen
 
 
-def baue_uebersicht(ergebnisse, stand, preise):
-  """Erstes Embed der Live-Nachricht: alle Routen auf einen Blick."""
-  zeilen = []
-  for route, r in ergebnisse:
-    symbol = "✅" if r["lohnt"] else "❌"
-    zeilen.append(
-        f"{symbol} **{route['titel']}**: {'+' if r['lohnt'] else ''}"
-        f"{gold(r['gewinn_stack'])} / Stack ({zahl(r['marge'], 1)} %)"
-        f" · {r['grenze_text']}"
-        + (f" · {quellen_text(r)}" if quellen_text(r) else "")
-    )
-  lohnend = sum(1 for _, r in ergebnisse if r["lohnt"])
+def ecto_diagramm(bloecke, breite=12):
+  """Textdiagramm, je Zeile der Schnitt von 2 Tagen. bloecke: [(datum, p)]."""
+  werte = [p for _, p in bloecke]
+  tief, hoch = min(werte), max(werte)
+  zeilen, vorher = [], None
+  for tag, p in bloecke:
+    anteil = (p - tief) / (hoch - tief) if hoch > tief else 0.5
+    balken = "█" * (1 + round(anteil * (breite - 1)))
+    diff = round(p / 1000, 1) - round(vorher / 1000, 1) if vorher else 0
+    pfeil = ("" if vorher is None else " =" if abs(diff) < 0.05 else
+             f" {'▲' if diff > 0 else '▼'} {zahl(abs(diff), 1)}")
+    zeilen.append(f"{tag:%d.%m.} {balken:<{breite}}"
+                  f" {zahl(p / 1000, 1) + 'p':>5}{pfeil}")
+    vorher = p
+  return "```\n" + "\n".join(zeilen) + "\n```"
+
+
+def baue_ecto_embed(preise):
+  text = "\n".join(ecto_zeilen(preise))
+  bloecke = (HINTERGRUND["statistik"] or {}).get("ekto")
+  if bloecke:
+    text += "\n" + ecto_diagramm(bloecke)
   return {
-      "title": "📊 GW Salvage-Übersicht",
-      "description": (
-          f"**{lohnend} von {len(ergebnisse)} Routen lohnen sich gerade.**\n\n"
-          + "\n".join(zeilen)
-          + "\n\n**Händlerpreise jetzt** (EK · VK)\n"
-          + "\n".join(preis_zeilen(preise))
-          + "\n\n**🟣 Ektoplasma** (pro Stück)\n"
-          + "\n".join(ecto_zeilen(preise))
-          + f"\n\nHändlerpreise von <t:{int(stand.timestamp())}:R>"
-      ),
-      "color": 0x2ECC71 if lohnend else 0x95A5A6,
-      "footer": {"text": "Zuletzt geprüft"},
-      "timestamp": datetime.now(timezone.utc).isoformat(),
+      "title": "🟣 Ektoplasma",
+      "description": text,
+      "color": 0x9B59B6,
+      "footer": {"text": "Händler-EK, Schnitt je 2 Tage ab Datum"
+                         " · Balken: Tief bis Hoch"},
   }
 
 
@@ -377,11 +426,12 @@ def berechne_statistik():
         "name": name,
         "verkaufen": verkaufen,
         "kennzahlen": statistik.kennzahlen(hist[name][seite], jetzt),
+        "werte": statistik.tageswerte(hist[name][seite])[-90:],
         "prognose": statistik.prognose(hist[name][seite], jetzt,
                                        maximum=verkaufen),
     })
 
-  routen, spalten = [], []
+  routen = []
   for route in routen_stat:
     titel = route["titel"]
     (ein, menge_ein), = route["ein"].items()
@@ -389,15 +439,61 @@ def berechne_statistik():
     verlauf = statistik.routen_verlauf(
         hist[ein], hist[aus], einheit(ein), einheit(aus),
         menge_aus / menge_ein, STACK)
-    routen.append((titel, statistik.routen_kennzahlen(verlauf, jetzt)))
-    spalten.append((titel, [(aus, einheit(aus), hist[aus]),
-                            (ein, einheit(ein), hist[ein])], verlauf))
+    routen.append((titel, statistik.routen_kennzahlen(verlauf, jetzt),
+                   (ein, menge_ein, aus, menge_aus),
+                   statistik.tageswerte(verlauf)[-90:]))
 
   seit = min((h["sell"] or h["buy"])[0][0] for h in hist.values()
              if h["sell"] or h["buy"])
-  grafik = statistik.zeichne(spalten, gold)
+  grafik = zeichne_statistik(materialien, routen)
+  try:
+    ekto = statistik.bloecke(statistik.lade_historie(
+        api_schluessel("Glob of Ectoplasm"), DATEN_ORDNER)["buy"], jetzt)
+  except Exception as e:
+    print(f"Ekto-Historie: Fehler ({e})")
+    ekto = None
   return {"materialien": materialien, "routen": routen, "seit": seit,
+          "ekto": ekto,
           "stand": jetzt}, grafik
+
+
+def lage(m):
+  """1 = guter Moment, -1 = eher warten, 0 = normal (letzte 90 Tage)."""
+  pz = m["kennzahlen"]["perzentil90"]
+  if pz is None or 25 < pz < 75:
+    return 0
+  return 1 if (pz >= 75) == m["verkaufen"] else -1
+
+
+def zeichne_statistik(materialien, routen):
+  """PNG der Statistik oder None ohne Pillow bzw. ohne Daten."""
+  karten = []
+  for m in materialien:
+    k, p, name = m["kennzahlen"], m["prognose"], m["name"]
+    if not k:
+      continue
+    diff = (k["aktuell"] / k["schnitt30"] - 1) * 100 if k["schnitt30"] else 0
+    deutlich = p and p["deutlich"]
+    karten.append({
+        "model_id": MATERIALIEN[name][0],
+        "name": bild.kurz(name)
+                + (f" ×{einheit(name)}" if einheit(name) > 1 else ""),
+        "art": "VK" if m["verkaufen"] else "EK",
+        "preis": gold(k["aktuell"]), "lage": lage(m), "werte": m["werte"],
+        "vergleich": f"{prozent_text(diff)} zum 30-Tage-Ø",
+        "hoch": gold(max(m["werte"])), "tief": gold(min(m["werte"])),
+        "zeit": (f"{p['tag'][:2]} {statistik.zeitfenster(*p['fenster'])}"
+                 if deutlich else "egal"),
+        "zeit2": f"≈ {gold(p['naechster_preis'])}" if deutlich else "",
+    })
+  zeilen = [{
+      "gut": r["schnitt30"] > 0, "werte": werte,
+      "ein": (menge_text(m_ein), ein, MATERIALIEN[ein][0], ""),
+      "aus": (menge_text(m_aus), aus, MATERIALIEN[aus][0], ""),
+      "schnitt": f"Ø {vorzeichen(r['schnitt30'])}",
+      "anteil": f"{zahl(r['anteil30'])} % im Plus",
+  } for _, r, (ein, m_ein, aus, m_aus), werte in routen if r]
+  return bild.statistik(karten, zeilen) if karten else None
 
 
 def statistik_feld(m):
@@ -405,70 +501,46 @@ def statistik_feld(m):
   if not k:
     return None
   art = "VK" if m["verkaufen"] else "EK"
-  pro = "Stück" if einheit(m["name"]) == 1 else f"{einheit(m['name'])} Stück"
+  pro = "" if einheit(m["name"]) == 1 else f" ×{einheit(m['name'])}"
+  schnitte = " · ".join(f"{tage}T {gold(k[f'schnitt{tage}'])}"
+                        for tage in (7, 30, 90) if k[f"schnitt{tage}"])
   zeilen = [
-      f"Jetzt **{gold(k['aktuell'])}** · Ø 7 T {gold(k['schnitt7'] or 0)}"
-      f" · Ø 30 T {gold(k['schnitt30'] or 0)}"
-      f" · Ø 90 T {gold(k['schnitt90'] or 0)}",
-      f"Min {gold(k['min'][0])} ({datum(k['min'][1])})"
-      f" · Max {gold(k['max'][0])} ({datum(k['max'][1])})"
-      + (f" · Trend 30 T {statistik.prozent(k['trend30'])}"
+      f"**{gold(k['aktuell'])}** · Ø {schnitte}",
+      f"↕ {gold(k['min'][0])} – {gold(k['max'][0])}"
+      + (f" · 30T {statistik.prozent(k['trend30'])}"
          if k["trend30"] is not None else ""),
   ]
-  if k["perzentil90"] is not None:
-    pz = k["perzentil90"]
-    hoch = pz >= 75 if m["verkaufen"] else pz <= 25
-    tief = pz <= 25 if m["verkaufen"] else pz >= 75
-    lage = (" 👍 guter Moment" if hoch else " 👎 eher warten" if tief else "")
-    zeilen.append(f"Liegt über {zahl(pz)} % der Preise der letzten 90 Tage"
-                  f"{lage}")
+  symbol = {1: " 👍", -1: " 👎"}.get(lage(m), "")
   if p and p["deutlich"]:
-    wort = "Verkaufen" if m["verkaufen"] else "Einkaufen"
     von, bis = p["fenster"]
     zeilen.append(
-        f"⏰ **{wort}: am besten {p['tag']}, {statistik.zeitfenster(von, bis)}**"
-        f" ({statistik.prozent(p['fenster_prozent'])} Uhrzeit,"
-        f" {statistik.prozent(p['tag_prozent'])} Wochentag)"
-    )
-    zeilen.append(
-        f"Nächster Top-Termin <t:{int(p['naechster'].timestamp())}:f>"
-        f" ≈ {gold(p['naechster_preis'])}"
-        f" · in den nächsten 24 h <t:{int(p['heute'].timestamp())}:t>"
-        f" ≈ {gold(p['heute_preis'])}"
-    )
-  elif p:
-    zeilen.append(f"⏰ Kein deutliches Uhrzeit-Muster"
-                  f" (Schwankung {zahl(p['spanne_prozent'], 1)} %)")
-  return {"name": f"{m['name']}: {art} pro {pro}",
-          "value": "\n".join(zeilen), "inline": False}
+        f"⏰ **{p['tag']} {statistik.zeitfenster(von, bis)}**:"
+        f" <t:{int(p['naechster'].timestamp())}:R>"
+        f" ≈ {gold(p['naechster_preis'])}")
+  return {"name": f"{bild.kurz(m['name'])}{pro} · {art}{symbol}",
+          "value": "\n".join(zeilen), "inline": True}
 
 
 def baue_statistik_embed(daten, mit_grafik):
-  felder = [f for f in map(statistik_feld, daten["materialien"]) if f]
-  routen = [
-      f"**{titel}**: Ø {gold(r['schnitt30'])} / Stack"
-      f" · lohnte sich in {zahl(r['anteil30'])} % der Stunden"
-      f" · bester Wert {gold(r['bester30'])}"
-      for titel, r in daten["routen"] if r
-  ]
-  if routen:
-    felder.append({"name": "Routen in den letzten 30 Tagen",
-                   "value": "\n".join(routen), "inline": False})
   embed = {
-      "title": "📈 Langzeit-Statistik & beste Verkaufszeit",
-      "description": (
-          f"Händlerpreise seit {datum(daten['seit'])}. Bestzeiten aus dem"
-          f" Muster der letzten {statistik.PROFIL_TAGE} Tage"
-          f" ({statistik.ZEITZONE}), keine Garantie."
-      ),
+      "title": "📈 Preisverlauf & beste Zeit",
       "color": 0x5865F2,
-      "fields": felder,
-      "footer": {"text": "Statistik aktualisiert"},
-      "timestamp": datetime.fromtimestamp(
-          daten["stand"], timezone.utc).isoformat(),
+      "footer": {"text": "Grün = guter Moment, Rot = eher warten"
+                         " · Zeiten aus dem Muster der letzten"
+                         f" {statistik.PROFIL_TAGE} Tage"},
   }
   if mit_grafik:
     embed["image"] = {"url": f"attachment://{GRAFIK_NAME}"}
+    return embed
+  embed["fields"] = [f for f in map(statistik_feld, daten["materialien"]) if f]
+  routen = [
+      f"**{titel}**: Ø {vorzeichen(r['schnitt30'])}"
+      f" · {zahl(r['anteil30'])} % der Zeit im Plus"
+      for titel, r, *_ in daten["routen"] if r
+  ]
+  if routen:
+    embed["fields"].append({"name": "Gewinn pro Stack, letzte 30 Tage",
+                            "value": "\n".join(routen), "inline": False})
   return embed
 
 
@@ -485,54 +557,64 @@ def herstellung_auswertung(preise):
                                 HINTERGRUND["markt"])
 
 
-def baue_herstellung_embed(preise):
-  liste = herstellung_auswertung(preise)
-  zeilen = []
-  for i, x in enumerate(liste, 1):
-    quelle = x["quelle"] + (f", {x['anzahl']}" if x["anzahl"] else "")
-    zeilen.append(
-        f"{i}. **{x['produkt']}**: Kosten {gold(x['kosten'])}"
-        f" → Markt ~{gold(x['preis'])} ({quelle})"
-        f" · **{'+' if x['gewinn'] > 0 else ''}{gold(x['gewinn'])}**"
-        + (f" ({gold(x['gewinn_sp'])}/SP)" if x["skillpunkte"] > 1 else "")
-    )
+def herstellung_formel(x):
+  gebuehr = sum(herstellung.REZEPTE[t][0]
+                for t in herstellung.PAKETE.get(x["produkt"], [x["produkt"]]))
+  return [(m, n, quelle) for n, m, _, quelle in x["posten"]], gebuehr
 
-  conset = next((x for x in liste if x["produkt"] == "Conset"), None)
-  felder = []
-  if conset:
-    posten = []
-    for name, menge, preis, quelle in conset["posten"]:
-      posten.append(f"{name}: {menge}× à {zahl(preis, 1)}g = "
-                    f"**{gold(menge * preis)}** ({quelle})")
-    crafter = sum(herstellung.REZEPTE[t][0]
-                  for t in herstellung.PAKETE["Conset"])
-    posten.append(f"Crafter: {gold(crafter)} + 3 Skillpunkte")
-    eisen_h = preise["Iron Ingot"]["buy"] / einheit("Iron Ingot")
-    eisen_s, quelle = herstellung.material_quelle(
-        "Iron Ingot", preise, MATERIALIEN, ROUTEN)
-    if quelle != "Händler":
-      posten.append(f"Eisen aus Stahl spart {gold((eisen_h - eisen_s) * 100)}"
-                    f" pro Conset (Händler {zahl(eisen_h, 1)}g/Stück)")
-    felder.append({
-        "name": f"🧪 1× Conset kostet {gold(conset['kosten'])}",
-        "value": "\n".join(posten), "inline": False,
-    })
 
+def preisquelle(x):
+  return f"{x['quelle']} {x['anzahl']}×" if x["anzahl"] else x["quelle"]
+
+
+def zeichne_herstellung(liste):
+  """PNG der Herstellung oder None ohne Pillow."""
+  return bild.herstellung([{
+      "gut": x["gewinn"] > 0,
+      "links": KURZ_PRODUKT.get(x["produkt"], x["produkt"]),
+      "links_groesse": 28, "links_farbe": bild.TEXT,
+      "links2": preisquelle(x),
+      "formel": bild_formel(*herstellung_formel(x)),
+      "rechts": vorzeichen(x["gewinn"]),
+      "rechts_farbe": bild.GRUEN if x["gewinn"] > 0 else bild.ROT,
+      "rechts2": f"{gold(round(x['kosten'], -2))} → {gold(round(x['preis'], -2))}",
+  } for x in liste])
+
+
+# Kurze Namen für das Herstellungs-Bild
+KURZ_PRODUKT = {
+    "Armor of Salvation": "Armor",
+    "Grail of Might": "Grail",
+    "Essence of Celerity": "Essence",
+    "Powerstone of Courage": "Powerstone",
+    "Scroll of Resurrection": "Res Scroll",
+    "Star of Transference": "Star",
+    "Perfect Salvage Kit": "Perfect Kit",
+}
+
+
+def baue_herstellung_embed(preise, liste, mit_bild):
   markt = HINTERGRUND["markt"]
-  stand = (f"Chatpreise von <t:{int(markt['stand'])}:R>" if markt
-           else "Chatpreise noch nicht geladen, Festpreise")
-  return {
-      "title": "🛠️ Herstellung: was lohnt sich?",
-      "description": (
-          "Sortiert nach Gewinn pro Skillpunkt (SP). Material zum Händler-EK"
-          " oder per Salvage/Handwerker, wenn das billiger ist.\n\n" + "\n".join(zeilen)
-          + f"\n\n{stand} · 1 Ekto = {gold(ecto_preis(preise))}"
-      ),
+  text = (f"Chatpreise <t:{int(markt['stand'])}:R>" if markt
+          else "Festpreise, Chat noch nicht geladen")
+  text += f" · 1 Ekto = {gold(ecto_preis(preise))}"
+  embed = {
+      "title": "🛠️ Herstellung",
       "color": 0xE67E22,
-      "fields": felder,
-      "footer": {"text": "Marktpreise: Median der Chat-Angebote, grob."
-                         " Händler-EK steigt beim Großeinkauf."},
+      "footer": {"text": "Sortiert nach Gewinn pro Skillpunkt"
+                         " · Conset = 3 Skillpunkte"},
   }
+  if mit_bild:
+    embed["image"] = {"url": f"attachment://{HERSTELLUNG_BILD}"}
+  else:
+    text += "\n\n" + "\n".join(
+        f"{'🟢' if x['gewinn'] > 0 else '🔴'} **{x['produkt']}"
+        f" {vorzeichen(x['gewinn'])}**"
+        f" = {gold(x['preis'])} − {gold(x['kosten'])}"
+        f"\n-# {formel_text(*herstellung_formel(x))} · {preisquelle(x)}"
+        for x in liste)
+  embed["description"] = text
+  return embed
 
 
 def hintergrund_schleife():
@@ -621,44 +703,66 @@ def speichere_nachricht_id(nachricht_id, datei=NACHRICHT_ID_DATEI):
     print(f"Warnung: Nachrichten-ID nicht gespeichert ({e})")
 
 
-def _sende(methode, url, daten, grafik):
-  """JSON oder, mit Grafik, multipart mit Anhang an Discord schicken."""
-  if not grafik:
+def _sende(methode, url, daten, bilder):
+  """JSON oder, mit Bildern, multipart mit Anhängen an Discord schicken."""
+  if not bilder:
     return requests.request(methode, url, json=daten, timeout=10)
-  daten = dict(daten, attachments=[{"id": 0, "filename": GRAFIK_NAME}])
+  daten = dict(daten, attachments=[
+      {"id": i, "filename": name} for i, name in enumerate(bilder)])
   return requests.request(
       methode, url, timeout=30,
       data={"payload_json": json.dumps(daten)},
-      files={"files[0]": (GRAFIK_NAME, grafik, "image/png")},
+      files={f"files[{i}]": (name, png, "image/png")
+             for i, (name, png) in enumerate(bilder.items())},
   )
 
 
-def aktualisiere_discord(embeds, nachricht_id, grafik=None,
+# Zuletzt gesendeter Inhalt je Nachricht: {datei: (prüfsumme, zeit)}
+GESENDET = {}
+
+
+def pruefsumme(embeds, bilder):
+  h = hashlib.sha256(json.dumps(embeds, sort_keys=True).encode())
+  for name, png in bilder.items():
+    h.update(name.encode() + png)
+  return h.hexdigest()
+
+
+def aktualisiere_discord(embeds, nachricht_id, bilder=None,
                          datei=NACHRICHT_ID_DATEI):
   """Bearbeitet die Live-Nachricht; legt sie neu an, falls es keine gibt.
 
-  Gibt die ID der Nachricht zurück.
+  Hat sich nichts geändert, wird nur alle AUFFRISCHEN Sekunden gesendet,
+  sonst würden die Bilder in Discord ständig neu laden.
+  bilder: {dateiname: png}. Gibt die ID der Nachricht zurück.
   """
   # Discord: max. 10 Embeds und 6000 Zeichen Embed-Text pro Nachricht.
-  # Notfalls fallen hinten Detail-Embeds weg (die Übersicht bleibt).
+  # Notfalls fallen hinten Embeds weg (die Übersicht bleibt).
   embeds = embeds[:10]
   while len(embeds) > 2 and embed_laenge(embeds) > 5800:
     embeds = embeds[:-1]
-  if grafik and not any(e.get("image") for e in embeds):
-    grafik = None
+  benutzt = {e["image"]["url"] for e in embeds if e.get("image")}
+  bilder = {name: png for name, png in (bilder or {}).items()
+            if f"attachment://{name}" in benutzt}
+  summe = pruefsumme(embeds, bilder)
+  alt, zeit = GESENDET.get(datei, (None, 0))
+  if nachricht_id and summe == alt and time.time() - zeit < AUFFRISCHEN:
+    return nachricht_id
   daten = {"content": "", "embeds": embeds}
-  if not grafik:
+  if not bilder:
     daten["attachments"] = []  # alte Grafik entfernen
   if nachricht_id:
     antwort = _sende(
-        "PATCH", f"{webhook_basis()}/messages/{nachricht_id}", daten, grafik)
+        "PATCH", f"{webhook_basis()}/messages/{nachricht_id}", daten, bilder)
     if antwort.status_code != 404:  # 404 = Nachricht wurde gelöscht
       antwort.raise_for_status()
+      GESENDET[datei] = (summe, time.time())
       return nachricht_id
     print("Alte Discord-Nachricht nicht mehr da, lege eine neue an.")
 
-  antwort = _sende("POST", f"{webhook_basis()}?wait=true", daten, grafik)
+  antwort = _sende("POST", f"{webhook_basis()}?wait=true", daten, bilder)
   antwort.raise_for_status()
+  GESENDET[datei] = (summe, time.time())
   nachricht_id = antwort.json()["id"]
   speichere_nachricht_id(nachricht_id, datei)
   print(f"Neue Discord-Nachricht angelegt (ID {nachricht_id}).")
@@ -679,16 +783,12 @@ def zeige_preise():
 
 
 def zeige_routen():
-  """Alle Routen nach Gewinn pro Stack sortiert (Aufruf: script.py --routen)."""
+  """Alle Routen nach Marge sortiert (Aufruf: script.py --routen)."""
   preise, stand = hole_kamadan_preise()
   print(f"Händlerpreise Kamadan, Stand {stand:%d.%m.%Y %H:%M} UTC")
   print(f"{'Route':<52}{'Kosten/Stack':>14}{'Erlös/Stack':>14}"
         f"{'Gewinn/Stack':>15}{'Marge':>9}  Grenze")
-  ergebnisse = sorted(
-      ((route, berechne(route, preise)) for route in ROUTEN),
-      key=lambda x: x[1]["gewinn_stack"],
-      reverse=True,
-  )
+  ergebnisse = berechne_routen(preise)
   for route, r in ergebnisse:
     print(f"{route['titel']:<52}{gold(r['kosten_stack']):>14}"
           f"{gold(r['erloes_stack']):>14}{gold(r['gewinn_stack']):>15}"
@@ -706,7 +806,7 @@ def zeige_statistik():
   print("Lade Preis-Historie (dauert beim ersten Mal etwas) ...")
   daten, grafik = berechne_statistik()
   embed = baue_statistik_embed(daten, False)
-  print(f"\n{embed['title']}\n{embed['description']}")
+  print(f"\n{embed['title']}\nDaten seit {datum(daten['seit'])}")
   for feld in embed["fields"]:
     wert = feld["value"].replace("**", "")
     # Discord-Zeitstempel <t:123:f> lesbar machen
@@ -760,28 +860,29 @@ def starten():
   while True:
     try:
       preise, stand = hole_kamadan_preise()
-      ergebnisse = sorted(
-          ((route, berechne(route, preise)) for route in ROUTEN),
-          key=lambda x: x[1]["gewinn_stack"],
-          reverse=True,
-      )
+      ergebnisse = berechne_routen(preise)
       print(" | ".join(
           f"{route['titel']}: {gold(r['gewinn_stack'])}/Stack"
           f" ({zahl(r['marge'], 1)} %)"
           for route, r in ergebnisse
       ))
 
-      # Eine Live-Nachricht: Dailies, Übersicht, Details zu lohnenden Routen
+      # Eine Live-Nachricht: Dailies, Routen, Ekto, Statistik, Herstellung
+      liste = herstellung_auswertung(preise)
+      bilder = {ROUTEN_BILD: zeichne_routen(ergebnisse, preise),
+                GRAFIK_NAME: HINTERGRUND["grafik"],
+                HERSTELLUNG_BILD: zeichne_herstellung(liste)}
+      bilder = {name: png for name, png in bilder.items() if png}
       embeds = [daily.baue_embed()] if daily else []
-      embeds.append(baue_uebersicht(ergebnisse, stand, preise))
-      grafik = HINTERGRUND["grafik"]
+      embeds.append(baue_uebersicht(ergebnisse, stand, preise,
+                                    ROUTEN_BILD in bilder))
+      embeds.append(baue_ecto_embed(preise))
       if HINTERGRUND["statistik"]:
         embeds.append(baue_statistik_embed(HINTERGRUND["statistik"],
-                                           bool(grafik)))
-      embeds.append(baue_herstellung_embed(preise))
-      embeds += [baue_embed(route, r, preise) for route, r in ergebnisse
-                 if r["lohnt"]]
-      nachricht_id = aktualisiere_discord(embeds, nachricht_id, grafik)
+                                           GRAFIK_NAME in bilder))
+      embeds.append(baue_herstellung_embed(preise, liste,
+                                           HERSTELLUNG_BILD in bilder))
+      nachricht_id = aktualisiere_discord(embeds, nachricht_id, bilder)
 
     except Exception as e:
       print(f"Fehler: {e}")

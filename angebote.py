@@ -19,7 +19,8 @@ MIN_EKTOS = float(os.environ.get("ANGEBOT_MIN_EKTOS", "10"))
 ANGEBOT_STUNDEN = float(os.environ.get("ANGEBOT_STUNDEN", "6"))
 ARMBRACE_EKTOS = 25  # Ersatzwert, falls im Chat kein Kurs steht
 MAX_SEITEN = 80  # Obergrenze pro Abruf (à 25 Nachrichten)
-MAX_ZEICHEN = 5700  # Discord erlaubt 6000 Zeichen Embed-Text pro Nachricht
+MAX_ZEILEN = int(os.environ.get("ANGEBOT_ZEILEN", "15"))  # je Gruppe
+MAX_ZEICHEN = 2700  # je Gruppe; Discord erlaubt 6000 pro Nachricht
 
 # Wird nur im Stapel gehandelt oder ist kein Item: nie pro Stück teuer
 AUSSCHLUSS = re.compile(
@@ -233,45 +234,36 @@ def _sauber(text):
 
 
 def zeile(x):
+  """`  60e` Item · Spieler 15:46 – der Preis steht in fester Breite."""
+  item = x["item"] if len(x["item"]) <= 45 else x["item"][:44].rstrip() + "…"
   preis = f"{_zahl(x['betrag'])}{x['einheit']}"
-  if x["einheit"] == "k":
-    preis += f" (≈{_zahl(x['ektos'])}e)"
   weitere = f" +{x['weitere']}" if x.get("weitere") else ""
-  return (f"**{preis}** {_sauber(x['item'][:60])}"
-          f" · {_sauber(x['spieler'])}{weitere} <t:{x['zeit']}:R>")
+  return (f"`{preis:>5}` **{_sauber(item)}** · {_sauber(x['spieler'])}{weitere}"
+          f" <t:{x['zeit']}:t>")
 
 
 def baue_embeds(daten, ecto_gold):
   """Embeds für den eigenen Angebots-Beitrag."""
   liste, kurs = teure_angebote(daten["nachrichten"], ecto_gold)
-  kopf = (f"Alles aus dem Kamadan-Chat der letzten {_zahl(ANGEBOT_STUNDEN)} h,"
-          f" was pro Stück mehr als {_zahl(MIN_EKTOS)}e kosten soll."
-          f" 1a (Armbrace) ≈ {_zahl(kurs)}e · Stand"
-          f" <t:{int(daten['stand'])}:R>")
+  kopf = (f"Kamadan-Chat, letzte {_zahl(ANGEBOT_STUNDEN)} h"
+          f" · 1 Armbrace ≈ {_zahl(kurs)}e"
+          f" · <t:{int(daten['stand'])}:R>")
   embeds = [{"title": f"💎 Angebote über {_zahl(MIN_EKTOS)} Ektos",
              "description": kopf, "color": 0x9B59B6}]
   gruppen = [("⚔️ Waffen & Schilde", [x for x in liste if x["waffe"]]),
              ("📦 Andere Items", [x for x in liste if not x["waffe"]])]
-  frei = MAX_ZEICHEN - len(kopf) - 200
-  # Kleinere Gruppe zuerst zuteilen, die größere bekommt den Rest
-  budget, rest = {}, frei
-  for i, (titel, xs) in enumerate(
-      sorted(gruppen, key=lambda g: sum(len(zeile(x)) + 1 for x in g[1]))):
-    bedarf = sum(len(zeile(x)) + 1 for x in xs)
-    budget[titel] = min(bedarf, rest // (2 - i), 4000)
-    rest -= budget[titel]
   for titel, xs in gruppen:
     if not xs:
       continue
     zeilen, laenge = [], 0
-    for x in xs:
+    for x in xs[:MAX_ZEILEN]:
       z = zeile(x)
-      if laenge + len(z) + 1 > budget[titel]:
+      if laenge + len(z) + 1 > MAX_ZEICHEN:
         break
       zeilen.append(z)
       laenge += len(z) + 1
     if len(zeilen) < len(xs):
-      zeilen.append(f"… und {len(xs) - len(zeilen)} günstigere")
+      zeilen.append(f"-# … und {len(xs) - len(zeilen)} günstigere")
     embeds.append({"title": f"{titel} ({len(xs)})",
                    "description": "\n".join(zeilen), "color": 0x9B59B6})
   if not liste:
