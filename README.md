@@ -25,7 +25,7 @@ In Discord gibt es **zwei Nachrichten**, die laufend bearbeitet werden: die Übe
 - **Beste Verkaufszeit:** Aus den letzten 60 Tagen rechnet das Script, wie stark der Preis je Uhrzeit und Wochentag schwankt. Es nennt das beste Zeitfenster, den nächsten Top-Termin und den dann erwarteten Preis. Für Eisen und Fasern gilt das beim Verkaufen, für Stahl und Leinen beim Einkaufen. Das ist ein statistisches Muster, keine Garantie.
 - **Herstellung** als Bild: Formel, Kosten → Marktpreis und Gewinn der Crafter-Waren (Conset, Armor of Salvation, Grail of Might, Essence of Celerity, Powerstone of Courage, Scroll of Resurrection, Star of Transference, Perfect Salvage Kit), sortiert nach Gewinn pro Skillpunkt. Material wird zum Händler-EK gerechnet oder per Salvage, wenn das billiger ist: Eisen aus Stahl ergibt ca. 4,5 Eisen pro Stahl, plus 4g Salvage-Kit pro Vorgang. Den Verkaufspreis liest das Script aus dem Kamadan-Handelschat (Median der WTS-Angebote der letzten 60 Tage). Findet es zu wenige Angebote, nimmt es einen Festpreis.
 
-Die Bilder zeichnet `bild.py`, die Icons liegen in `icons/` (Dateiname = Model-ID) und stammen von kamadan.gwtoolbox.com. Fehlt Pillow, stehen die Formeln als Text da. Ändert sich nichts, sendet der Bot nur alle 10 Minuten neu, damit die Bilder nicht ständig neu laden.
+Die Bilder zeichnet `bild.py`, die Icons liegen in `icons/` (Dateiname = Model-ID) und stammen von kamadan.gwtoolbox.com. Discord zeigt Bilder höchstens 400 × 300 Punkte groß, deshalb stehen höchstens vier Zeilen in einem Bild. Fehlt Pillow, stehen die Formeln als Text da. Ändert sich nichts, sendet der Bot nur alle 10 Minuten neu, damit die Bilder nicht ständig neu laden.
 
 ### Angebote über 10 Ektos
 
@@ -212,7 +212,7 @@ docker compose run --rm gw-trade python /app/script.py --preise
 # Alle Routen nach Marge sortiert, mit Gewinn pro Stack und Break-even
 docker compose run --rm gw-trade python /app/script.py --routen
 
-# Langzeit-Statistik und beste Verkaufszeit, Grafik landet in data/statistik.png
+# Langzeit-Statistik und beste Verkaufszeit, Grafik landet in data/statistik1.png
 docker compose run --rm gw-trade python /app/script.py --statistik
 
 # Herstellungskosten (u. a. 1x Conset) und Gewinn je Crafter-Ware

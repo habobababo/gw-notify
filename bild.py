@@ -15,7 +15,12 @@ except ImportError:
   Image = None
 
 ICON_ORDNER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icons")
-BREITE = 1080  # Discord zeigt es etwa halb so groß, daher die große Schrift
+# Discord zeigt Bilder in Embeds höchstens 400 x 300 Punkte groß. Gezeichnet
+# wird doppelt so fein. Höhere Bilder würden als Ganzes verkleinert, deshalb
+# kommen höchstens ZEILEN_JE_BILD Zeilen in ein Bild.
+BREITE, MAX_HOEHE = 800, 600
+ZEILEN_JE_BILD = 4
+HOCH, ABSTAND = 142, 6  # eine Zeile
 ICON = (45, 56)
 
 HINTERGRUND, ZEILE = "#2b2d31", "#313338"
@@ -85,25 +90,25 @@ def _formel(bild, d, x, y, posten, gebuehr, ziel=None):
 
   posten/ziel: (menge als Text, name, model_id, quelle).
   """
+  fett, klein = _schrift(28, True), _schrift(21)
+
   def material(x, menge, name, model_id, quelle):
-    b_menge = d.textlength(menge, _schrift(28, True))
-    b_name = d.textlength(kurz(name), _schrift(20))
-    b_quelle = d.textlength(quelle, _schrift(18))
+    text = f"{kurz(name)} {quelle}".strip()
+    b_menge = d.textlength(menge, fett)
     oben = b_menge + 6 + ICON[0]
-    breite = max(oben, b_name, b_quelle)
-    mitte = x + breite / 2
-    d.text((mitte - oben / 2, y + 28), menge, TEXT, _schrift(28, True), "lm")
+    breite = max(oben, d.textlength(text, klein))
+    links = x + (breite - oben) / 2
+    d.text((links, y + 28), menge, TEXT, fett, "lm")
     icon = _icon(model_id)
     if icon:
-      bild.paste(icon, (round(mitte - oben / 2 + b_menge + 6), y), icon)
-    d.text((mitte, y + 70), kurz(name), GRAU, _schrift(20), "mm")
-    if quelle:
-      d.text((mitte, y + 92), quelle, GELB, _schrift(18), "mm")
+      bild.paste(icon, (round(links + b_menge + 6), y), icon)
+    d.text((x + breite / 2, y + 70), text, GELB if quelle else GRAU, klein,
+           "mm")
     return x + breite
 
   def zeichen(x, text, farbe=GRAU, groesse=28):
-    d.text((x + 10, y + 28), text, farbe, _schrift(groesse), "lm")
-    return x + 20 + d.textlength(text, _schrift(groesse))
+    d.text((x + 9, y + 28), text, farbe, _schrift(groesse), "lm")
+    return x + 18 + d.textlength(text, _schrift(groesse))
 
   for i, p in enumerate(posten):
     if i:
@@ -111,7 +116,7 @@ def _formel(bild, d, x, y, posten, gebuehr, ziel=None):
     x = material(x, *p)
   if gebuehr:
     x = zeichen(x, "+")
-    x = zeichen(x - 10, gebuehr, GELB, 26) - 10
+    x = zeichen(x - 9, gebuehr, GELB, 26) - 9
   if ziel:
     x = zeichen(x, "→", TEXT, 32)
     x = material(x, *ziel)
@@ -129,64 +134,75 @@ def _leinwand(hoehe):
   return bild, ImageDraw.Draw(bild)
 
 
-def _zeilen(bild, d, zeilen, y, x_formel):
-  """zeilen: Dicts mit links, links2, rechts, rechts2, gut, formel."""
-  for z in zeilen:
-    farbe = GRUEN if z["gut"] else ROT
-    d.rounded_rectangle((8, y, BREITE - 8, y + 116), 10, ZEILE)
-    d.rounded_rectangle((8, y, 15, y + 116), 3, farbe)
-    d.text((30, y + 42), z["links"], z.get("links_farbe") or farbe,
-           _schrift(z["links_groesse"], True), "lm")
-    d.text((30, y + 82), z["links2"], GRAU, _schrift(22), "lm")
-    _formel(bild, d, x_formel, y + 8, *z["formel"])
-    d.text((BREITE - 24, y + 42), z["rechts"], z.get("rechts_farbe") or TEXT,
-           _schrift(28, True), "rm")
-    d.text((BREITE - 24, y + 82), z["rechts2"], GRAU, _schrift(22), "rm")
-    y += 124
-  return y
+def _karte(d, y, farbe):
+  d.rounded_rectangle((0, y, BREITE - 1, y + HOCH), 10, ZEILE)
+  d.rounded_rectangle((0, y, 7, y + HOCH), 3, farbe)
 
 
-def routen(zeilen, preise):
-  """Routen-Tabelle, darunter die Händlerpreise.
+def _seiten(zeilen, zeichne):
+  """Verteilt Zeilen auf Bilder; zeichne(bild, d, y, zeile) malt eine."""
+  bilder = []
+  for i in range(0, len(zeilen), ZEILEN_JE_BILD):
+    teil = zeilen[i:i + ZEILEN_JE_BILD]
+    bild, d = _leinwand((HOCH + ABSTAND) * len(teil))
+    for n, zeile in enumerate(teil):
+      zeichne(bild, d, n * (HOCH + ABSTAND), zeile)
+    bilder.append(_png(bild))
+  return bilder
 
-  preise: [(name, model_id, einheit, ek, vk)], EK und VK als Text.
+
+def formeln(zeilen):
+  """Karten für Routen und Herstellung: Kopfzeile, darunter die Formel.
+
+  zeilen: Dicts mit gut, links, links2, rechts, rechts2, formel und
+  optional links_farbe, rechts_farbe. Liefert eine Liste von PNGs.
   """
   if Image is None:
-    return None
-  spalten, hoch = 3, 74
-  reihen = -(-len(preise) // spalten)
-  bild, d = _leinwand(8 + 124 * len(zeilen) + 50 + hoch * reihen + 6)
-  y = _zeilen(bild, d, zeilen, 8, 205)
+    return []
 
-  d.text((16, y + 24), "Händlerpreise", TEXT, _schrift(24, True), "lm")
-  x = 16 + d.textlength("Händlerpreise  ", _schrift(24, True))
-  d.text((x, y + 24), "EK", GELB, _schrift(22), "lm")
-  d.text((x + 38, y + 24), "/ VK", GRUEN, _schrift(22), "lm")
-  y += 50
-  breite = (BREITE - 16) // spalten
-  for i, (name, model_id, einheit, ek, vk) in enumerate(preise):
-    x0, y0 = 16 + i % spalten * breite, y + i // spalten * hoch
+  def zeichne(bild, d, y, z):
+    farbe = GRUEN if z["gut"] else ROT
+    gross, klein = _schrift(32, True), _schrift(23)
+    _karte(d, y, farbe)
+    d.text((24, y + 28), z["links"], z.get("links_farbe", farbe), gross, "lm")
+    x = 24 + d.textlength(z["links"], gross) + 16
+    d.text((x, y + 29), z["links2"], GRAU, klein, "lm")
+    rechts = _schrift(28, True)
+    d.text((BREITE - 18, y + 28), z["rechts"], z.get("rechts_farbe", TEXT),
+           rechts, "rm")
+    x = BREITE - 18 - d.textlength(z["rechts"], rechts) - 16
+    d.text((x, y + 29), z["rechts2"], GRAU, klein, "rm")
+    _formel(bild, d, 24, y + 54, *z["formel"])
+
+  return _seiten(zeilen, zeichne)
+
+
+def preise(liste):
+  """Raster der Händlerpreise: [(name, model_id, einheit, ek, vk)]."""
+  if Image is None:
+    return []
+  spalten = 3
+  reihen = -(-len(liste) // spalten)
+  hoch = min(92, MAX_HOEHE // reihen)
+  bild, d = _leinwand(hoch * reihen)
+  breite = BREITE // spalten
+  for i, (name, model_id, einheit, ek, vk) in enumerate(liste):
+    x, y = i % spalten * breite, i // spalten * hoch
+    d.rounded_rectangle((x, y, x + breite - 7, y + hoch - 7), 8, ZEILE)
     icon = _icon(model_id)
     if icon:
-      bild.paste(icon, (x0, y0 + 4), icon)
+      bild.paste(icon, (x + 6, y + (hoch - 7 - ICON[1]) // 2), icon)
     pro = f" ×{einheit}" if einheit > 1 else ""
-    d.text((x0 + 58, y0 + 18), kurz(name) + pro, GRAU, _schrift(20), "lm")
-    d.text((x0 + 58, y0 + 46), ek, GELB, _schrift(24, True), "lm")
-    x1 = x0 + 58 + d.textlength(ek + " ", _schrift(24, True))
-    d.text((x1, y0 + 46), "/ " + vk, GRUEN, _schrift(24, True), "lm")
-  return _png(bild)
-
-
-def herstellung(zeilen):
-  if Image is None:
-    return None
-  bild, d = _leinwand(8 + 124 * len(zeilen))
-  _zeilen(bild, d, zeilen, 8, 228)
-  return _png(bild)
+    d.text((x + 58, y + 24), kurz(name) + pro, GRAU, _schrift(22), "lm")
+    schrift = _schrift(24, True)
+    d.text((x + 58, y + 58), ek, GELB, schrift, "lm")
+    d.text((x + 58 + d.textlength(ek + " ", schrift), y + 58), vk, GRUEN,
+           schrift, "lm")
+  return [_png(bild)]
 
 
 def _kurve(d, werte, x, y, breite, hoehe):
-  """Verlauf als Linie mit Fläche, dazu Hoch und Tief."""
+  """Verlauf als Linie mit Fläche."""
   tief, hoch = min(werte), max(werte)
   spanne = (hoch - tief) or 1
   punkte = [(x + i * breite / max(len(werte) - 1, 1),
@@ -214,54 +230,43 @@ def _saeulen(d, werte, x, y, breite, hoehe):
   d.line((x, null, x + breite, null), GRAU, 1)
 
 
-def statistik(materialien, routen):
-  """Eine Karte je Material (Preis, Verlauf, beste Zeit) und je Route."""
+def verlauf(materialien):
+  """Eine Karte je Material: Preis, Kurve und beste Zeit."""
   if Image is None:
-    return None
-  hoch, kopf = 116, 44
-  bild, d = _leinwand(2 * kopf + (hoch + 8) * (len(materialien) + len(routen))
-                      + 8)
-  x_kurve, b_kurve, rechts = 440, 330, BREITE - 24
+    return []
 
-  def ueberschrift(y, links, mitte, rechts_text):
-    d.text((16, y + 24), links, TEXT, _schrift(24, True), "lm")
-    d.text((x_kurve, y + 24), mitte, GRAU, _schrift(22), "lm")
-    d.text((rechts, y + 24), rechts_text, GRAU, _schrift(22), "rm")
-
-  def karte(y, farbe):
-    d.rounded_rectangle((8, y, BREITE - 8, y + hoch), 10, ZEILE)
-    d.rounded_rectangle((8, y, 15, y + hoch), 3, farbe)
-
-  ueberschrift(0, "Preise", "letzte 90 Tage", "beste Zeit")
-  y = kopf
-  for m in materialien:
+  def zeichne(bild, d, y, m):
     farbe = {1: GRUEN, -1: ROT}.get(m["lage"], GRAU)
-    karte(y, farbe)
+    _karte(d, y, farbe)
     icon = _icon(m["model_id"])
     if icon:
-      bild.paste(icon, (30, y + 14), icon)
-    d.text((52, y + 92), m["art"], GELB if m["art"] == "EK" else GRUEN,
-           _schrift(20, True), "mm")
-    d.text((92, y + 24), m["name"], GRAU, _schrift(22), "lm")
-    d.text((92, y + 58), m["preis"], TEXT, _schrift(32, True), "lm")
-    d.text((92, y + 94), m["vergleich"], farbe, _schrift(20), "lm")
-    _kurve(d, m["werte"], x_kurve, y + 14, b_kurve, hoch - 28)
-    d.text((x_kurve + b_kurve + 14, y + 22), m["hoch"], GRAU, _schrift(18),
-           "lm")
-    d.text((x_kurve + b_kurve + 14, y + hoch - 22), m["tief"], GRAU,
-           _schrift(18), "lm")
-    d.text((rechts, y + 42), m["zeit"], TEXT, _schrift(24, True), "rm")
-    d.text((rechts, y + 78), m["zeit2"], GRAU, _schrift(20), "rm")
-    y += hoch + 8
+      bild.paste(icon, (20, y + 14), icon)
+    d.text((42, y + 92), m["art"], GELB if m["art"] == "EK" else GRUEN,
+           _schrift(23, True), "mm")
+    d.text((84, y + 26), m["name"], GRAU, _schrift(24), "lm")
+    d.text((84, y + 66), m["preis"], TEXT, _schrift(38, True), "lm")
+    d.text((84, y + 114), m["vergleich"], farbe, _schrift(23), "lm")
+    x, b = 360, 320
+    _kurve(d, m["werte"], x, y + 14, b, 72)
+    d.text((x + b + 14, y + 24), m["hoch"], GRAU, _schrift(21), "lm")
+    d.text((x + b + 14, y + 78), m["tief"], GRAU, _schrift(21), "lm")
+    d.text((BREITE - 18, y + 114), m["zeit"], TEXT, _schrift(23, True), "rm")
 
-  ueberschrift(y, "Gewinn pro Stack", "letzte 90 Tage", "letzte 30 Tage")
-  y += kopf
-  for z in routen:
-    karte(y, GRUEN if z["gut"] else ROT)
-    _formel(bild, d, 30, y + 12, [z["ein"]], "", z["aus"])
-    _saeulen(d, z["werte"], x_kurve, y + 12, b_kurve, hoch - 24)
-    d.text((rechts, y + 42), z["schnitt"], GRUEN if z["gut"] else ROT,
-           _schrift(24, True), "rm")
-    d.text((rechts, y + 78), z["anteil"], GRAU, _schrift(20), "rm")
-    y += hoch + 8
-  return _png(bild)
+  return _seiten(materialien, zeichne)
+
+
+def gewinn(routen):
+  """Eine Karte je Salvage-Route: Formel und Gewinn der letzten Tage."""
+  if Image is None:
+    return []
+
+  def zeichne(bild, d, y, z):
+    farbe = GRUEN if z["gut"] else ROT
+    _karte(d, y, farbe)
+    _formel(bild, d, 24, y + 26, [z["ein"]], "", z["aus"])
+    _saeulen(d, z["werte"], 290, y + 14, 270, HOCH - 28)
+    d.text((BREITE - 18, y + 50), z["schnitt"], farbe, _schrift(26, True),
+           "rm")
+    d.text((BREITE - 18, y + 92), z["anteil"], GRAU, _schrift(23), "rm")
+
+  return _seiten(routen, zeichne)
