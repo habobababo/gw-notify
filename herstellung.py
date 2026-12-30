@@ -1,8 +1,8 @@
 """Herstellungskosten und Spielermarkt-Preise für Crafter-Waren.
 
 Kosten: Materialien zum Händlerpreis in Kamadan. Wenn ein Material über eine
-Salvage-Route (ROUTEN in script.py) billiger ist, z. B. Eisen aus Stahl, wird
-diese Quelle genommen.
+Route (ROUTEN in script.py) billiger ist, z. B. Eisen aus Stahl (Salvage) oder
+ein Glasfläschchen vom Handwerker, wird diese Quelle genommen.
 
 Marktpreis: aus den Handelschat-Nachrichten in Kamadan
 (kamadan.gwtoolbox.com/s/<suche>). Die Preise stehen dort als Freitext
@@ -82,20 +82,32 @@ STACK = 250
 # ---------------------------------------------------------------- Kosten
 
 
-def material_quelle(name, preise, materialien, routen):
-  """Günstigster Preis pro Stück für ein Material: (gold, quelle)."""
+def material_quelle(name, preise, materialien, routen, gesperrt=()):
+  """Günstigster Preis pro Stück für ein Material: (gold, quelle).
+
+  Vergleicht den Händler mit allen Routen, die genau dieses Material liefern,
+  auch über mehrere Stufen (Tinte aus Glasfläschchen aus Glitzerstaub).
+  "gesperrt" verhindert Kreise zwischen Routen.
+  """
   buy, einheit = preise[name]["buy"], materialien[name][1]
   bester = (buy / einheit, "Händler")
   for route in routen:
-    # nur Salvage-Routen: 1 Material rein, 1 raus, keine Handwerker-Gebühr
-    if (list(route["aus"]) != [name] or len(route["ein"]) != 1
-        or route.get("gold")):
+    if (list(route["aus"]) != [name]
+        or any(ein in gesperrt or ein == name for ein in route["ein"])):
       continue
-    (ein, menge_ein), = route["ein"].items()
-    ek = preise[ein]["buy"] / materialien[ein][1]
-    pro_stueck = (ek + KIT_PRO_SALVAGE) * menge_ein / route["aus"][name]
+    summe = sum(
+        menge * material_quelle(ein, preise, materialien, routen,
+                                (*gesperrt, name))[0]
+        for ein, menge in route["ein"].items())
+    if route.get("gold"):
+      summe += route["gold"]
+      quelle = "Handwerker"
+    else:
+      summe += KIT_PRO_SALVAGE * sum(route["ein"].values())
+      quelle = f"Salvage aus {', '.join(route['ein'])}"
+    pro_stueck = summe / route["aus"][name]
     if pro_stueck < bester[0]:
-      bester = (pro_stueck, f"Salvage aus {ein}")
+      bester = (pro_stueck, quelle)
   return bester
 
 

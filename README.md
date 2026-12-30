@@ -1,15 +1,18 @@
 # GW Trade – Salvage-Gewinn-Alert
 
-Ein kleines Python-Script, das regelmäßig die Händlerpreise in Kamadan (Guild Wars) abfragt und in einem Discord-Kanal anzeigt, ob sich Salvagen lohnt. Standardmäßig sind fünf Routen eingetragen.
+Ein kleines Python-Script, das regelmäßig die Händlerpreise in Kamadan (Guild Wars) abfragt und in einem Discord-Kanal anzeigt, ob sich Salvagen lohnt. Standardmäßig sind acht Routen eingetragen.
 
 Salvagen (Ausbeute laut Guild Wars Wiki, Mittelwert):
 
 - **Leinen → Fasern:** 1 *Bolt of Linen* ergibt 3,5 *Plant Fiber*
 - **Stahl → Eisen:** 1 *Steel Ingot* ergibt 4,5 *Iron Ingot*
-- **Lederquadrat → Gerbfellquadrat:** 1 *Leather Square* ergibt 7 *Tanned Hide Square*
 
-Herstellen beim Handwerker (Artisan):
+Herstellen beim Handwerker (Artisan). Jedes Material zählt mit seiner günstigsten Quelle: Händler, Salvage (Eisen aus Stahl, Fasern aus Leinen, plus 4g Kit pro Vorgang) oder selbst hergestellt (Glasfläschchen für Tinte). Kommt etwas nicht vom Händler, steht es in der Übersicht dabei.
 
+- **Lederquadrat:** 5 *Tanned Hide Square* + 50g
+- **Elona-Lederquadrat:** 5 *Tanned Hide Square* + 5 *Pile of Glittering Dust* + 50g
+- **Glasfläschchen (Tempered Glass Vial):** 5 *Pile of Glittering Dust* + 20g
+- **Tinte (Vial of Ink):** 4 *Plant Fiber* + 1 *Tempered Glass Vial* + 20g
 - **Damastballen:** 5 *Plant Fiber* + 5 *Pile of Glittering Dust* + 200g
 - **Deldrimor-Stahl:** 10 *Iron Ingot* + 1 *Lump of Charcoal* + 5 *Pile of Glittering Dust* + 200g
 

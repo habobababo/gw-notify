@@ -94,15 +94,26 @@ MATERIALIEN = {
 
 # Routen, die überwacht werden. "ein" und "aus" sind Stück pro Vorgang,
 # "gold" die Gebühr beim Handwerker. Namen siehe MATERIALIEN oben.
-# Salvage-Mengen: Mittelwert laut Guild Wars Wiki (Leder 6-8, Stahl 4-5,
-# Leinen 3-4). "statistik": Langzeit-Statistik und Grafik zeigen.
+# Salvage-Mengen: Mittelwert laut Guild Wars Wiki (Stahl 4-5, Leinen 3-4).
+# Routen mit "gold" sind Herstellung: Ihre Materialien kommen aus der
+# günstigsten Quelle, also Händler oder eine andere Route dieser Liste.
+# "statistik": Langzeit-Statistik und Grafik zeigen.
 ROUTEN = [
     {"titel": "Leinen → Fasern", "statistik": True,
      "ein": {"Bolt of Linen": 1}, "aus": {"Plant Fiber": 3.5}},
     {"titel": "Stahl → Eisen", "statistik": True,
      "ein": {"Steel Ingot": 1}, "aus": {"Iron Ingot": 4.5}},
-    {"titel": "Lederquadrat → Gerbfellquadrat",
-     "ein": {"Leather Square": 1}, "aus": {"Tanned Hide Square": 7}},
+    {"titel": "Gerbfellquadrat → Lederquadrat", "gold": 50,
+     "ein": {"Tanned Hide Square": 5}, "aus": {"Leather Square": 1}},
+    {"titel": "Gerbfell + Glitzerstaub → Elona-Lederquadrat", "gold": 50,
+     "ein": {"Tanned Hide Square": 5, "Pile of Glittering Dust": 5},
+     "aus": {"Elonian Leather Square": 1}},
+    {"titel": "Glitzerstaub → Glasfläschchen", "gold": 20,
+     "ein": {"Pile of Glittering Dust": 5},
+     "aus": {"Tempered Glass Vial": 1}},
+    {"titel": "Fasern + Glasfläschchen → Tinte", "gold": 20,
+     "ein": {"Plant Fiber": 4, "Tempered Glass Vial": 1},
+     "aus": {"Vial of Ink": 1}},
     {"titel": "Fasern + Glitzerstaub → Damastballen", "gold": 200,
      "ein": {"Plant Fiber": 5, "Pile of Glittering Dust": 5},
      "aus": {"Bolt of Damask": 1}},
@@ -170,15 +181,23 @@ def berechne(route, preise):
   """Rechnet eine Route für einen Stack durch (STACK Vorgänge).
 
   Beim Salvagen ist das ein Stack Einkauf, beim Herstellen ein Stack Ware.
+  Beim Herstellen zählt je Material die günstigste Quelle (siehe
+  herstellung.material_quelle), z. B. Eisen aus Stahl statt vom Händler.
   """
   ein, aus = route["ein"], route["aus"]
   gebuehr = route.get("gold", 0)
-  material = sum(m * preise[n]["buy"] / einheit(n) for n, m in ein.items())
+  if gebuehr:
+    quellen = {n: herstellung.material_quelle(n, preise, MATERIALIEN, ROUTEN,
+                                              tuple(aus)) for n in ein}
+  else:
+    quellen = {n: (preise[n]["buy"] / einheit(n), "Händler") for n in ein}
+  material = sum(m * quellen[n][0] for n, m in ein.items())
   erloes = sum(m * preise[n]["sell"] / einheit(n) for n, m in aus.items())
   kosten = material + gebuehr
   gewinn_stack = (erloes - kosten) * STACK
 
-  if len(ein) == 1:  # höchster EK ohne Verlust
+  if len(ein) == 1 and quellen[next(iter(ein))][1] == "Händler":
+    # höchster EK ohne Verlust
     (name, menge), = ein.items()
     seite = "EK"
     grenze = (erloes - gebuehr) / menge * einheit(name)
@@ -190,6 +209,7 @@ def berechne(route, preise):
     aktuell = preise[name]["sell"]
 
   return {
+      "quellen": quellen,
       "kosten_stack": kosten * STACK,
       "gebuehr_stack": gebuehr * STACK,
       "erloes_stack": erloes * STACK,
@@ -204,14 +224,22 @@ def berechne(route, preise):
   }
 
 
+def quellen_text(r):
+  """Materialien, die nicht vom Händler kommen: "Iron Ingot: Salvage ..."."""
+  return ", ".join(f"{n}: {quelle}" for n, (_, quelle) in r["quellen"].items()
+                   if quelle != "Händler")
+
+
 def baue_embed(route, r, preise):
   """Detail-Embed einer Route, die sich gerade lohnt."""
-  def posten(mengen, seite):
-    return [f"{zahl(m * STACK)}× {n}:"
-            f" **{gold(m * STACK * preise[n][seite] / einheit(n))}**"
-            for n, m in mengen.items()]
-
-  einkauf = posten(route["ein"], "buy")
+  einkauf = []
+  for n, m in route["ein"].items():
+    preis, quelle = r["quellen"][n]
+    einkauf.append(f"{zahl(m * STACK)}× {n}: **{gold(m * STACK * preis)}**"
+                   + (f" ({quelle})" if quelle != "Händler" else ""))
+  verkauf = [f"{zahl(m * STACK)}× {n}:"
+             f" **{gold(m * STACK * preise[n]['sell'] / einheit(n))}**"
+             for n, m in route["aus"].items()]
   if r["gebuehr_stack"]:
     einkauf.append(f"Handwerker: **{gold(r['gebuehr_stack'])}**")
   if len(einkauf) > 1:
@@ -226,7 +254,7 @@ def baue_embed(route, r, preise):
       "fields": [
           {"name": "📥 Einkauf", "value": "\n".join(einkauf), "inline": True},
           {"name": "📤 Verkauf",
-           "value": "\n".join(posten(route["aus"], "sell")), "inline": True},
+           "value": "\n".join(verkauf), "inline": True},
           {
               "name": "📈 Gewinn pro Stack",
               "value": (
@@ -241,7 +269,7 @@ def baue_embed(route, r, preise):
       ],
       "footer": {
           "text": (
-              "Händlerpreise Kamadan · Schätzung ohne Salvage-Kits, "
+              "Händlerpreise Kamadan · reine Salvage-Routen ohne Kit-Kosten, "
               "Händlerpreise steigen beim Großeinkauf"
           )
       },
@@ -303,6 +331,7 @@ def baue_uebersicht(ergebnisse, stand, preise):
         f"{symbol} **{route['titel']}**: {'+' if r['lohnt'] else ''}"
         f"{gold(r['gewinn_stack'])} / Stack ({zahl(r['marge'], 1)} %)"
         f" · {r['grenze_text']}"
+        + (f" · {quellen_text(r)}" if quellen_text(r) else "")
     )
   lohnend = sum(1 for _, r in ergebnisse if r["lohnt"])
   return {
@@ -496,7 +525,7 @@ def baue_herstellung_embed(preise):
       "title": "🛠️ Herstellung: was lohnt sich?",
       "description": (
           "Sortiert nach Gewinn pro Skillpunkt (SP). Material zum Händler-EK"
-          " oder per Salvage, wenn das billiger ist.\n\n" + "\n".join(zeilen)
+          " oder per Salvage/Handwerker, wenn das billiger ist.\n\n" + "\n".join(zeilen)
           + f"\n\n{stand} · 1 Ekto = {gold(ecto_preis(preise))}"
       ),
       "color": 0xE67E22,
@@ -663,7 +692,8 @@ def zeige_routen():
   for route, r in ergebnisse:
     print(f"{route['titel']:<52}{gold(r['kosten_stack']):>14}"
           f"{gold(r['erloes_stack']):>14}{gold(r['gewinn_stack']):>15}"
-          f"{zahl(r['marge'], 1) + ' %':>9}  {r['grenze_text']}")
+          f"{zahl(r['marge'], 1) + ' %':>9}  {r['grenze_text']}"
+          + (f"  ({quellen_text(r)})" if quellen_text(r) else ""))
 
 
 def lokalzeit(ts):
